@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# 自动将构建产出的 rootless .deb 发布或更新到 GitHub Release，
-# 并在 Release 说明顶部自动维护最新构建信息与免鉴权直链（不丢失已有中文功能说明）。
+# 自动将构建产出的 .deb 发布到对应版本号的独立 GitHub Release，
+# 自动附带相对上一版本的中文变更记录、SHA-256 与免鉴权下载直链。
 
 : "${DEB_PATH:?DEB_PATH is required}"
 : "${GITHUB_REPOSITORY:?GITHUB_REPOSITORY is required}"
@@ -14,16 +14,14 @@ if [ ! -f "$DEB_PATH" ]; then
 fi
 
 DEB_NAME="$(basename "$DEB_PATH")"
-EEVEE_VERSION="$(grep -E '^Version:' control 2>/dev/null | head -1 | awk '{print $2}' || true)"
+EEVEE_VERSION="${BUILD_VERSION:-$(grep -E '^Version:' control 2>/dev/null | head -1 | awk '{print $2}' || true)}"
 EEVEE_VERSION="${EEVEE_VERSION:-7.5.1}"
 
-TAG="${RELEASE_TAG:-}"
-if [ -z "$TAG" ]; then
-  TAG="v${EEVEE_VERSION}-adaptive"
-fi
+TAG="${RELEASE_TAG:-v${EEVEE_VERSION}}"
+PREV_TAG="${PREV_RELEASE_TAG:-}"
 
 BUILD_COMMIT_FULL="$(git rev-parse HEAD 2>/dev/null || echo "${GITHUB_SHA:-unknown}")"
-BUILD_COMMIT_SHORT="$(git rev-parse --short HEAD 2>/dev/null || echo "${BUILD_COMMIT_FULL:0:7}")"
+BUILD_COMMIT_SHORT="${BUILD_NUMBER:-$(git rev-parse --short HEAD 2>/dev/null || echo "${BUILD_COMMIT_FULL:0:7}")}"
 BUILD_BRANCH="${BUILD_BRANCH:-${GITHUB_REF_NAME:-Master}}"
 COMMIT_SUBJECT="$(git log -1 --pretty=%s 2>/dev/null || echo "自动化云端构建")"
 BUILD_TIME_CST="$(TZ='Asia/Shanghai' date '+%Y-%m-%d %H:%M:%S CST')"
@@ -50,16 +48,25 @@ EXISTING_BODY_FILE="$(mktemp)"
 RECENT_COMMITS_FILE="$(mktemp)"
 trap 'rm -f "$AUTO_BLOCK_FILE" "$NOTES_FILE" "$EXISTING_BODY_FILE" "$RECENT_COMMITS_FILE"' EXIT
 
-git log -n 8 --pretty='- `%h` %s' > "$RECENT_COMMITS_FILE" 2>/dev/null || true
+COMMITS_HEADING="📝 最近更新提交"
+if [ -n "$PREV_TAG" ] && git rev-parse --verify --quiet "refs/tags/${PREV_TAG}" >/dev/null 2>&1; then
+  git log "${PREV_TAG}..HEAD" --pretty='- `%h` %s' > "$RECENT_COMMITS_FILE" 2>/dev/null || true
+  if [ -s "$RECENT_COMMITS_FILE" ]; then
+    COMMITS_HEADING="🆕 相对上一版本（\`${PREV_TAG}\`）的更新内容"
+  fi
+fi
+if [ ! -s "$RECENT_COMMITS_FILE" ]; then
+  git log -n 8 --pretty='- `%h` %s' > "$RECENT_COMMITS_FILE" 2>/dev/null || true
+fi
 
 cat > "$AUTO_BLOCK_FILE" <<EOF
 <!-- AUTO_BUILD_INFO_START -->
-> 🤖 **最新云端自动构建**（${BUILD_TIME_CST}）
+> 🤖 **云端自动构建信息**（${BUILD_TIME_CST}）
+> - **版本号**：\`v${EEVEE_VERSION}\`（App 内显示 \`v${EEVEE_VERSION} (build ${BUILD_COMMIT_SHORT})\`）
 > - **产物文件**：\`${DEB_NAME}\`（${DEB_SIZE_MIB} MiB / \`${DEB_SIZE}\` bytes）
 > - **SHA-256**：\`${DEB_SHA256}\`
 > - **构建源码**：\`${BUILD_BRANCH}\` @ \`${BUILD_COMMIT_SHORT}\`（${COMMIT_SUBJECT}）
 > - **构建记录**：[GitHub Actions #${GITHUB_RUN_ID:-local}](${RUN_URL})
-> - **免鉴权直链**：\`${DIRECT_URL}\`
 <!-- AUTO_BUILD_INFO_END -->
 EOF
 
@@ -103,7 +110,7 @@ PY
 else
   echo "Release '$TAG' does not exist — creating new Latest release..."
   CUSTOM_NOTES="${RELEASE_NOTES:-}" \
-  TAG="$TAG" \
+  COMMITS_HEADING="$COMMITS_HEADING" \
   DIRECT_URL="$DIRECT_URL" \
   python3 - "$AUTO_BLOCK_FILE" "$RECENT_COMMITS_FILE" "$NOTES_FILE" <<'PY'
 import os, pathlib, sys
@@ -112,15 +119,22 @@ auto_block = pathlib.Path(sys.argv[1]).read_text(encoding="utf-8").strip()
 commits = pathlib.Path(sys.argv[2]).read_text(encoding="utf-8").strip()
 out_path = pathlib.Path(sys.argv[3])
 custom = os.environ.get("CUSTOM_NOTES", "").strip()
+heading = os.environ["COMMITS_HEADING"]
 direct_url = os.environ["DIRECT_URL"]
 
 if custom:
-    body = f"{auto_block}\n\n---\n\n{custom}\n"
+    body = (
+        f"{auto_block}\n\n"
+        f"## 📝 更新说明\n\n"
+        f"{custom}\n\n"
+        f"## 🔗 免鉴权 `.deb` 直链\n\n"
+        f"```text\n{direct_url}\n```\n"
+    )
 else:
     commits_section = commits if commits else "- 自动化云端编译发布"
     body = (
         f"{auto_block}\n\n"
-        f"## 📝 最近更新提交\n\n"
+        f"## {heading}\n\n"
         f"{commits_section}\n\n"
         f"## 🔗 免鉴权 `.deb` 直链\n\n"
         f"```text\n{direct_url}\n```\n"
@@ -132,7 +146,7 @@ PY
   gh release create "$TAG" "$DEB_PATH" \
     --repo "$GITHUB_REPOSITORY" \
     --target "$BUILD_COMMIT_FULL" \
-    --title "v${EEVEE_VERSION}（自动构建 ${TAG}）" \
+    --title "v${EEVEE_VERSION}（深浅色自适应 & 液态玻璃增强）" \
     --latest \
     --notes-file "$NOTES_FILE"
 fi
@@ -141,7 +155,8 @@ echo "Published ${DEB_NAME} to Release ${TAG}: ${RELEASE_URL}"
 
 if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
   {
-    echo "### 🚀 GitHub Release 已自动更新"
+    echo "### 🚀 GitHub Release 已自动发布"
+    echo "- **版本号：** \`v${EEVEE_VERSION}\`（build \`${BUILD_COMMIT_SHORT}\`）"
     echo "- **Release 页面：** ${RELEASE_URL}"
     echo "- **免鉴权 \`.deb\` 直链：** ${DIRECT_URL}"
     echo "- **文件大小：** ${DEB_SIZE_MIB} MiB (\`${DEB_SIZE}\` bytes)"

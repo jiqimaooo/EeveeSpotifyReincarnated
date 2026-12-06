@@ -3,10 +3,10 @@ name: Build rootless + RootHide .debs + Draft Release
 on:
   workflow_dispatch:
     inputs:
-      tag:
-        description: "Git tag to create/use for the release (e.g. v7.5.1-adaptive)"
-        required: true
-        default: "v7.5.1-adaptive"
+      build_version:
+        description: "可选：自定义版本号（留空自动递增生成 7.5.1.1 -> 7.5.1.2 ...）"
+        required: false
+        default: ""
       release_name:
         description: "Release title (optional)"
         required: false
@@ -28,8 +28,30 @@ env:
   SWIFTPROTOBUF_VERSION: "1.29.0"
 
 jobs:
+  resolve-version:
+    name: Resolve build version
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.ver.outputs.version }}
+      tag: ${{ steps.ver.outputs.tag }}
+      build_number: ${{ steps.ver.outputs.build_number }}
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Resolve unique build version
+        id: ver
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CUSTOM_VERSION: ${{ inputs.build_version }}
+        run: bash Tools/resolve-build-version.sh
+
   build-debs:
     name: Build ${{ matrix.label }} .deb
+    needs: resolve-version
     runs-on: macos-latest
     strategy:
       fail-fast: false
@@ -109,9 +131,25 @@ jobs:
           "$RUNNER_TEMP/hook-source-audit-tests"
           python3 Tests/ResolveConfigurationSnapshot/test.py
 
+      - name: Apply resolved build version to control
+        env:
+          BUILD_VERSION: ${{ needs.resolve-version.outputs.version }}
+        run: |
+          python3 - "$BUILD_VERSION" <<'PY'
+          import pathlib, re, sys
+          p = pathlib.Path("control")
+          text = p.read_text(encoding="utf-8")
+          new_text, n = re.subn(r"^Version:\s*.*$", f"Version: {sys.argv[1]}", text, count=1, flags=re.M)
+          assert n == 1, "Version line not found in control"
+          p.write_text(new_text, encoding="utf-8")
+          PY
+          grep -E '^Version:' control
+
       - name: Build ${{ matrix.label }} .deb
         env:
           REPO_SLUG: ${{ github.repository }}
+          EEVEE_VERSION: ${{ needs.resolve-version.outputs.version }}
+          EEVEE_BUILD: ${{ needs.resolve-version.outputs.build_number }}
         run: |
           make clean || true
           make package FINALPACKAGE=1 THEOS_PACKAGE_SCHEME="${{ matrix.scheme }}"
@@ -168,8 +206,8 @@ jobs:
           if-no-files-found: error
 
   draft-release:
-    name: Create draft release
-    needs: build-debs
+    name: Publish release
+    needs: [resolve-version, build-debs]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -184,9 +222,9 @@ jobs:
       - name: Publish GitHub Release and attach both .debs
         uses: softprops/action-gh-release@v3
         with:
-          tag_name: ${{ inputs.tag }}
+          tag_name: ${{ needs.resolve-version.outputs.tag }}
           target_commitish: ${{ github.sha }}
-          name: ${{ inputs.release_name != '' && inputs.release_name || inputs.tag }}
+          name: ${{ inputs.release_name != '' && inputs.release_name || format('{0}（深浅色自适应 & 液态玻璃增强）', needs.resolve-version.outputs.tag) }}
           draft: ${{ inputs.draft == 'true' }}
           prerelease: ${{ inputs.prerelease == 'true' }}
           make_latest: ${{ inputs.draft != 'true' && inputs.prerelease != 'true' }}

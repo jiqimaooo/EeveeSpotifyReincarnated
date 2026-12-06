@@ -12,8 +12,14 @@ REPO_SLUG_FINAL := $(if $(REPO_SLUG),$(REPO_SLUG),jaydenjcpy/EeveeSpotifyReincar
 BRANCH_NAME ?= $(shell git rev-parse --abbrev-ref HEAD 2>/dev/null)
 BRANCH_NAME_FINAL := $(if $(BRANCH_NAME),$(BRANCH_NAME),Master)
 
+EEVEE_VERSION ?= $(shell grep -E '^Version:' control 2>/dev/null | head -1 | awk '{print $$2}')
+EEVEE_VERSION_FINAL := $(if $(EEVEE_VERSION),$(EEVEE_VERSION),7.5.1)
+
+EEVEE_BUILD ?= $(shell git rev-parse --short HEAD 2>/dev/null)
+EEVEE_BUILD_FINAL := $(if $(EEVEE_BUILD),$(EEVEE_BUILD),1)
+
 $(shell mkdir -p Sources/EeveeSpotify/Generated)
-$(shell printf 'enum GeneratedConfig {\n    static let repoSlug = "%s"\n    static let branchName = "%s"\n}\n' "$(REPO_SLUG_FINAL)" "$(BRANCH_NAME_FINAL)" > Sources/EeveeSpotify/Generated/RepoSlug.swift)
+$(shell printf 'enum GeneratedConfig {\n    static let repoSlug = "%s"\n    static let branchName = "%s"\n    static let version = "%s"\n    static let buildNumber = "%s"\n}\n' "$(REPO_SLUG_FINAL)" "$(BRANCH_NAME_FINAL)" "$(EEVEE_VERSION_FINAL)" "$(EEVEE_BUILD_FINAL)" > Sources/EeveeSpotify/Generated/RepoSlug.swift)
 
 EeveeSpotify_FILES = $(shell find Sources/EeveeSpotify -name '*.swift') $(shell find Sources/EeveeSpotifyC -name '*.m' -o -name '*.c' -o -name '*.mm' -o -name '*.cpp')
 EeveeSpotify_FILES += Sources/EeveeSpotifyC/PixieArtistFollow.x

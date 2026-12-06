@@ -23,17 +23,17 @@ on:
           - filebin
           - both
       publish_release:
-        description: "构建完 .deb 后自动上传并更新到 GitHub Release"
+        description: "构建完 .deb 后自动创建独立 Release 并上传"
         default: true
         required: false
         type: boolean
-      release_tag:
-        description: "目标 Release 标签（默认 v7.5.1-adaptive，留空按 control 版本自动生成）"
-        default: "v7.5.1-adaptive"
+      build_version:
+        description: "可选：自定义版本号（留空自动递增生成 7.5.1.1 -> 7.5.1.2 ...）"
+        default: ""
         required: false
         type: string
       release_notes:
-        description: "可选：自定义 Release 更新说明（留空则保留现有说明并刷新顶部构建信息）"
+        description: "可选：自定义 Release 更新说明（留空自动生成相对上一版的中文提交记录）"
         default: ""
         required: false
         type: string
@@ -89,9 +89,17 @@ jobs:
           chmod +x Tools/SwiftProtobufBuild/build-eeveeswiftprotobuf.sh
           Tools/SwiftProtobufBuild/build-eeveeswiftprotobuf.sh
 
+      - name: Resolve unique build version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CUSTOM_VERSION: ${{ inputs.build_version }}
+        run: bash Tools/resolve-build-version.sh --apply-control
+
       - name: Build .deb (rootless)
         env:
           REPO_SLUG: ${{ github.repository }}
+          EEVEE_VERSION: ${{ env.BUILD_VERSION }}
+          EEVEE_BUILD: ${{ env.BUILD_NUMBER }}
         run: |
           THEOS_PACKAGE_SCHEME=rootless make package FINALPACKAGE=1
           DEB_PATH=$(find packages -name "com.eevee.spotify_*.deb" | head -1)
@@ -112,7 +120,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           DEB_PATH: ${{ env.DEB_PATH }}
           BUILD_BRANCH: ${{ inputs.branch }}
-          RELEASE_TAG: ${{ inputs.release_tag }}
+          BUILD_VERSION: ${{ env.BUILD_VERSION }}
+          BUILD_NUMBER: ${{ env.BUILD_NUMBER }}
+          RELEASE_TAG: ${{ env.RELEASE_TAG }}
+          PREV_RELEASE_TAG: ${{ env.PREV_RELEASE_TAG }}
           RELEASE_NOTES: ${{ inputs.release_notes }}
         run: bash Tools/publish-deb-release.sh
 

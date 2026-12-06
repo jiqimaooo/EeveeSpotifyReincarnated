@@ -190,8 +190,8 @@ private let pixieStartupLog: Void = {
 }()
 
 struct EeveeSpotify: Tweak {
-    static let version = "7.5.1"
-    static let buildNumber = "1"
+    static let version = GeneratedConfig.version
+    static let buildNumber = GeneratedConfig.buildNumber
     static let spotifyVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?"
     static let repoSlug = GeneratedConfig.repoSlug
     
