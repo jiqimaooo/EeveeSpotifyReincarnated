@@ -22,6 +22,21 @@ on:
           - artifacts
           - filebin
           - both
+      publish_release:
+        description: "构建完 .deb 后自动上传并更新到 GitHub Release"
+        default: true
+        required: false
+        type: boolean
+      release_tag:
+        description: "目标 Release 标签（默认 v7.5.1-adaptive，留空按 control 版本自动生成）"
+        default: "v7.5.1-adaptive"
+        required: false
+        type: string
+      release_notes:
+        description: "可选：自定义 Release 更新说明（留空则保留现有说明并刷新顶部构建信息）"
+        default: ""
+        required: false
+        type: string
 
 env:
   THEOS: ${{ github.workspace }}/theos
@@ -30,6 +45,8 @@ env:
 jobs:
   build:
     runs-on: macos-latest
+    permissions:
+      contents: write
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -88,6 +105,16 @@ jobs:
           name: ${{ env.DEB_NAME }}
           path: ${{ env.DEB_PATH }}
           if-no-files-found: error
+
+      - name: Publish .deb to GitHub Release
+        if: ${{ inputs.publish_release }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEB_PATH: ${{ env.DEB_PATH }}
+          BUILD_BRANCH: ${{ inputs.branch }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+          RELEASE_NOTES: ${{ inputs.release_notes }}
+        run: bash Tools/publish-deb-release.sh
 
       # ─── IPA build (only when ipa_url is provided) ───────────────────
 
