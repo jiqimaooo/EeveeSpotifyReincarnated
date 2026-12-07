@@ -1,6 +1,118 @@
 ![Banner](Images/banner.png?)
 
-# EeveeSpotifyReincarnated
+# EeveeSpotifyReincarnated (jiqimaooo's Fork)
+
+<p align="center">
+  <a href="https://github.com/jiqimaooo/EeveeSpotifyReincarnated/releases/latest"><img src="https://img.shields.io/github/v/release/jiqimaooo/EeveeSpotifyReincarnated?label=Latest%20Release&color=1ED760&style=flat-square" alt="Latest Release" /></a>
+  <a href="https://github.com/SideloadLabs/EeveeSpotifyReincarnated/pull/332"><img src="https://img.shields.io/badge/Upstream%20PR-%23332%20(7.6.0)-blue?style=flat-square" alt="Upstream PR #332" /></a>
+  <a href="https://github.com/SideloadLabs/EeveeSpotifyReincarnated"><img src="https://img.shields.io/badge/Fork%20of-SideloadLabs%2FEeveeSpotifyReincarnated-black?style=flat-square" alt="Upstream Repo" /></a>
+</p>
+
+<p align="center">
+  <a href="#中文说明">简体中文</a> · <a href="#real-device-previews--真机实拍效果">实拍效果 / Previews</a> · <a href="#english-overview">English</a> · <a href="#upstream-readme">Upstream README</a>
+</p>
+
+> [!IMPORTANT]
+> **Fork 说明 / Fork Notice**
+> 本仓库是 [SideloadLabs/EeveeSpotifyReincarnated](https://github.com/SideloadLabs/EeveeSpotifyReincarnated) 的个人定制增强 Fork（由 [@jiqimaooo](https://github.com/jiqimaooo) 维护），重点围绕 **iOS 26+ 液态玻璃（Liquid Glass）视觉打磨**、**自适应系统深浅色主题** 与 **自动化构建发布** 进行了深度增强。
+> 本 Fork 的全部核心功能与修复已同步提交回馈至上游仓库的 `7.6.0` 分支（详见 [PR #332](https://github.com/SideloadLabs/EeveeSpotifyReincarnated/pull/332)）。
+>
+> This repository is a personal enhanced fork of [SideloadLabs/EeveeSpotifyReincarnated](https://github.com/SideloadLabs/EeveeSpotifyReincarnated) maintained by [@jiqimaooo](https://github.com/jiqimaooo), focusing on **adaptive System Light/Dark theming**, **iOS 26+ Liquid Glass UI refinements**, and **automated `.deb` release packaging**. All core features and fixes have also been contributed upstream targeting `7.6.0` ([PR #332](https://github.com/SideloadLabs/EeveeSpotifyReincarnated/pull/332)).
+
+---
+
+## 中文说明
+
+### ✨ 本 Fork 专属增强特性
+
+1. **自适应深浅色主题（跟随系统 / 浅色 / 深色）**
+   - 在 `外观 → 外观模式` 中支持 **跟随系统 / 浅色 / 深色** 实时无重启热切换，同时完整兼容 **开启/关闭液态玻璃** 四种组合，切回深色时无损还原 Spotify 原生深色样式。
+   - **沉浸页面深色保护**：全屏播放页、歌词、卡拉 OK、Canvas、封面大图查看器（`CoverArtTiltKit`）与全幅深色推荐卡保持深色视觉与白色状态栏文字。
+   - **非液态玻璃浅色深度适配**：原生底栏选中/未选中图标与文字高对比度零闪渲染（拦截底层 `SPTEncoreIconView` `CALayer.setContents:`，解决冷启动闪白与连点闪烁）、搜索页浅色键盘适配、深色专辑迷你播放条智能保白字、浏览分类旋转卡片适配。
+2. **统一浅色液态玻璃弹层**
+   - 适配「添加到歌单 / 保存到」、「连接设备（DevicePicker）」、「音乐库 `+` 创建菜单」、「上下文菜单（含倍速变调菜单）」等系统底弹层，统一呈现 iOS 26 原生浅色液态玻璃质感与柔和背景遮罩。
+3. **iOS 26+ 液态玻璃底栏与迷你播放条增强**
+   - **上滑折叠融合底栏**：在手机端列表下滑时，底栏自动折叠为左右「主页 / 搜索」圆形液态玻璃按钮，并将迷你播放条无缝嵌入中间融为一行；支持 2–3 个 Tab 防重叠保护。
+   - **迷你播放条宽度自动对齐**：展开状态下与原生液态玻璃底栏胶囊精确等宽对齐。
+   - **通透玻璃底栏（Clear Glass Dock）**：实时切换标准磨砂玻璃（`.regular`）与高通透玻璃（`.clear`），并同步隐藏底部滚动虚化边缘。
+   - **隐藏迷你播放条进度条**：可随时热开关隐藏胶囊底部的细进度条。
+   - **状态横幅底栏高度保护**：开启离线模式/私密会话出现底部横幅时，保持液态玻璃底栏完整胶囊高度不变形，并同步抬升迷你播放条避免重叠。
+   - **冷启动零闪预热**：启动第 0 帧即隐藏原生非液态玻璃底栏并基于本地图标缓存即时预热液态玻璃，消除启动瞬间先闪现原生底栏的问题。
+4. **自动化构建与版本发布**
+   - 云端构建自动递增四段版本号（如 `v7.5.1.1` → `v7.5.1.2`），并同步写入 Release Tag、`.deb` 文件名/包内版本与 App 设置页。
+   - 每次构建自动发布公开正式版 GitHub Release（附带相对上一版本的增量中文更新日志、SHA-256 校验值及免鉴权 `.deb` 直链）。
+
+### 📦 下载与使用
+
+- 前往本仓库的 [**Latest Release**](https://github.com/jiqimaooo/EeveeSpotifyReincarnated/releases/latest) 页面即可直接免鉴权下载最新 rootless `.deb` 插件包，配合 LiveContainer / SideStore / 越狱环境注入使用。
+- **合规声明**：本仓库及 Release **仅公开开源插件 `.deb`**，绝不分发包含闭源 Spotify 二进制的 `.ipa` 文件。
+
+### 🙏 致谢
+
+衷心感谢上游项目 [**SideloadLabs/EeveeSpotifyReincarnated**](https://github.com/SideloadLabs/EeveeSpotifyReincarnated) 及其全体维护者与贡献者（[jaydenjcpy](https://github.com/jaydenjcpy)、[faroukbmiled](https://github.com/faroukbmiled)、[Mod4](https://github.com/M0d-4)、[Skye](https://github.com/Meeep1)、[whoeevee](https://github.com/whoeevee) 等）的持续开源维护，没有他们的基础工作就没有本 Fork 的二次增强。
+
+---
+
+## Real-Device Previews / 真机实拍效果
+
+> Captured on **iPhone 18 Pro Max · iOS 27.3 · Spotify 9.2.6 (LiveContainer)**
+
+| 浅色液态玻璃主页<br /><sub>Light Mode · Liquid Glass Home</sub> | 上滑折叠融合底栏<br /><sub>Scroll-to-Collapse Dock</sub> | 统一浅色液态玻璃弹层<br /><sub>Unified Light Liquid Glass Sheet</sub> | 非液态玻璃浅色底栏<br /><sub>Non-Glass Stock Light Mode</sub> |
+| :---: | :---: | :---: | :---: |
+| <img src="https://raw.githubusercontent.com/jiqimaooo/EeveeSpotifyReincarnated/pr-assets/01b_home_light.png" width="195" /> | <img src="https://raw.githubusercontent.com/jiqimaooo/EeveeSpotifyReincarnated/pr-assets/03a_dock_collapsed.png" width="195" /> | <img src="https://raw.githubusercontent.com/jiqimaooo/EeveeSpotifyReincarnated/pr-assets/02b_sheet_connect_light.png" width="195" /> | <img src="https://raw.githubusercontent.com/jiqimaooo/EeveeSpotifyReincarnated/pr-assets/07a_nonglass_home_light.png" width="195" /> |
+
+<details>
+  <summary>查看更多对比效果图 / More Previews (Clear Glass · Dark Player · Offline Banner · Settings)</summary>
+  <br />
+  <table>
+    <tr>
+      <th align="center">通透玻璃底栏<br /><sub>Clear Glass Dock</sub></th>
+      <th align="center">全屏播放器深色保护<br /><sub>Protected Dark Player</sub></th>
+      <th align="center">离线横幅底栏高度保护<br /><sub>Banner Height Protection</sub></th>
+      <th align="center">外观模式实时热切换<br /><sub>Live Appearance Settings</sub></th>
+    </tr>
+    <tr>
+      <td align="center"><img src="https://raw.githubusercontent.com/jiqimaooo/EeveeSpotifyReincarnated/pr-assets/04c_clear_glass_home_on.png" width="195" /></td>
+      <td align="center"><img src="https://raw.githubusercontent.com/jiqimaooo/EeveeSpotifyReincarnated/pr-assets/01f_npv_dark_protected.png" width="195" /></td>
+      <td align="center"><img src="https://raw.githubusercontent.com/jiqimaooo/EeveeSpotifyReincarnated/pr-assets/06a_offline_banner_on.png" width="195" /></td>
+      <td align="center"><img src="https://raw.githubusercontent.com/jiqimaooo/EeveeSpotifyReincarnated/pr-assets/01a_theme_settings_light.png" width="195" /></td>
+    </tr>
+  </table>
+</details>
+
+---
+
+## English Overview
+
+### ✨ Fork Enhancements
+
+1. **Adaptive Light / Dark Theme (`System` / `Light` / `Dark`)**
+   - Live hot-switching under `Appearance → Appearance Mode` without restarting Spotify, supporting all 4 combinations (**Liquid Glass ON/OFF × Light/Dark**) with lossless Dark mode restoration.
+   - Keeps immersive dark surfaces protected (full-screen Now Playing, Lyrics, Karaoke, Canvas, `CoverArtTiltKit` cover viewer, and full-bleed editorial cards).
+   - Full non-Liquid Glass Light mode compatibility: flicker-free stock tab bar tinting (via `SPTEncoreIconView` `CALayer.setContents:` interception), adaptive Light keyboard appearance, luminance-aware stock mini player text contrast, and rotated Browse category card protection.
+2. **Unified Light Liquid Glass Sheets**
+   - Adapts modal sheets (Add to Playlist, Connect Device Picker, Library `+`, Context Menus, and embedded Speed/Pitch controls) to consistent iOS 26 Light Liquid Glass styling.
+3. **iOS 26+ Liquid Glass Dock & Mini Player Refinements**
+   - **Scroll-to-Collapse Dock**: Folds the floating tab bar into left/right Home & Search glass circles with the mini player fused inline on compact screens, including overlap protection for 2–3 tab layouts.
+   - **Width Alignment & Clear Glass Dock**: Matches the expanded mini player width to the floating tab bar platter and supports live toggling between `.regular` and `.clear` `UIGlassEffect` styles.
+   - **Hide Mini Player Progress Bar & Banner Height Protection**: Live toggle for the thin bottom progress bar, and full capsule height preservation whenever offline/status banners appear.
+   - **Zero-Flash Cold Launch**: Suppresses non-glass stock tab bar chrome from frame 0 and prewarms the glass tab bar from cached icons so launch never flashes the stock bar first.
+4. **Automated Versioning & `.deb` Releases**
+   - Automatically increments 4-part versions (`v7.5.1.1`, `v7.5.1.2`, …) across the Git tag, `.deb` package, and in-app settings, publishing public `.deb` releases automatically after CI passes (no closed-source `.ipa` files are ever hosted here).
+
+### 📦 Downloads
+
+- Grab the latest public rootless `.deb` directly from [**Latest Release**](https://github.com/jiqimaooo/EeveeSpotifyReincarnated/releases/latest) (compatible with LiveContainer, SideStore, and jailbreak setups).
+
+### 🙏 Acknowledgements
+
+Huge thanks to the upstream [**SideloadLabs/EeveeSpotifyReincarnated**](https://github.com/SideloadLabs/EeveeSpotifyReincarnated) team and everyone who built and kept EeveeSpotify alive — [jaydenjcpy](https://github.com/jaydenjcpy), [faroukbmiled](https://github.com/faroukbmiled), [Mod4](https://github.com/M0d-4), [Skye (@Meeep1)](https://github.com/Meeep1), [whoeevee](https://github.com/whoeevee), and all community contributors.
+
+---
+
+<a id="upstream-readme"></a>
+
+## Upstream README — EeveeSpotifyReincarnated
 
 **Maintainers:** [jaydenjcpy](https://github.com/jaydenjcpy) & [faroukbmiled](https://github.com/faroukbmiled) & [Mod4](https://github.com/M0d-4) <br />
 **Last Update:** `12/1/26` **Spotify Version:** `9.2.2`
