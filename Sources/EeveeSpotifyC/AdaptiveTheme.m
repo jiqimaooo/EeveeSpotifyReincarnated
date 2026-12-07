@@ -26,6 +26,7 @@ static char kOrigBgColorKey;
 static char kOrigLayerBgKey;
 static char kOrigTextColorKey;
 static char kOrigAttrTextKey;
+static char kOrigFontKey;
 static char kOrigTintColorKey;
 static char kOrigBtnTitleColorKey;
 static char kOrigBtnAttrTitleKey;
@@ -49,6 +50,9 @@ static char kIsWhiteIconCacheKey;
 static char kVCThemeGenKey;
 static char kViewThemeGenKey;
 static char kOrigOverrideStyleKey;
+static char kOrigVisualEffectKey;
+static char kOrigCornerConfigKey;
+static char kOrigVEContentBgKey;
 static char kAppliedInvertFilterKey;
 static char kOrigKeyboardAppearanceKey;
 static char kOrigLayerContentsKey;
@@ -1035,18 +1039,67 @@ static UIColor * _Nullable mapLightTextToDarkForView(UIColor * _Nullable orig, U
     return mapLightTextToDark(orig);
 }
 
+static BOOL isPrimaryNowPlayingTextColor(UIColor * _Nullable orig) {
+    if (!orig) return YES;
+    CGFloat r = 0, g = 0, b = 0, a = 0;
+    if (!isColorVisible(orig, &r, &g, &b, &a)) return YES;
+    CGFloat luma = 0.299 * r + 0.587 * g + 0.114 * b;
+    return (luma >= 0.82 && a >= 0.85);
+}
+
+static UIFont * _Nullable mappedLightNowPlayingFont(UIFont * _Nullable origFont, BOOL isPrimary) {
+    if (!origFont) return nil;
+    CGFloat pt = origFont.pointSize;
+    if (pt < 8.0 || pt > 28.0) return nil;
+    UIFontWeight targetWeight = isPrimary ? UIFontWeightSemibold : UIFontWeightMedium;
+    return [UIFont systemFontOfSize:pt weight:targetWeight];
+}
+
+static void applyLightFontToNowPlayingLabel(UILabel *lbl, UIColor * _Nullable origColor) {
+    if (!lbl || !isInsideNowPlayingBar(lbl) || isObjectPinned(lbl)) return;
+    UIFont *baseFont = objc_getAssociatedObject(lbl, &kOrigFontKey) ?: lbl.font;
+    if (!baseFont) return;
+    BOOL isPrimary = isPrimaryNowPlayingTextColor(origColor ?: (objc_getAssociatedObject(lbl, &kOrigTextColorKey) ?: lbl.textColor));
+    UIFont *boldFont = mappedLightNowPlayingFont(baseFont, isPrimary);
+    if (!boldFont) return;
+    if (!objc_getAssociatedObject(lbl, &kOrigFontKey)) {
+        objc_setAssociatedObject(lbl, &kOrigFontKey, baseFont, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    if (![lbl.font isEqual:boldFont]) {
+        lbl.font = boldFont;
+    }
+}
+
 static NSAttributedString * _Nullable mapAttributedTextToLightForView(NSAttributedString *orig, UIView * _Nullable view) {
     if (!orig || orig.length == 0) return nil;
+    BOOL inNowPlayingBar = (view != nil && isInsideNowPlayingBar(view));
     __block BOOL changed = NO;
     NSMutableAttributedString *mut = [orig mutableCopy];
-    [orig enumerateAttribute:NSForegroundColorAttributeName
-                     inRange:NSMakeRange(0, orig.length)
-                     options:0
-                  usingBlock:^(id value, NSRange range, BOOL *stop) {
-        if ([value isKindOfClass:UIColor.class]) {
-            UIColor *mapped = mapLightTextToDarkForView((UIColor *)value, view);
+    [orig enumerateAttributesInRange:NSMakeRange(0, orig.length)
+                             options:0
+                          usingBlock:^(NSDictionary<NSAttributedStringKey, id> *attrs, NSRange range, BOOL *stop) {
+        (void)stop;
+        UIColor *origFg = [attrs[NSForegroundColorAttributeName] isKindOfClass:UIColor.class]
+            ? (UIColor *)attrs[NSForegroundColorAttributeName]
+            : nil;
+        if (origFg) {
+            UIColor *mapped = mapLightTextToDarkForView(origFg, view);
             if (mapped) {
+                if (inNowPlayingBar && !isPrimaryNowPlayingTextColor(origFg)) {
+                    mapped = [UIColor colorWithWhite:0.26 alpha:0.92];
+                }
                 [mut addAttribute:NSForegroundColorAttributeName value:mapped range:range];
+                changed = YES;
+            }
+        }
+        if (inNowPlayingBar) {
+            UIFont *origFont = [attrs[NSFontAttributeName] isKindOfClass:UIFont.class]
+                ? (UIFont *)attrs[NSFontAttributeName]
+                : ([view isKindOfClass:UILabel.class] ? ((UILabel *)view).font : nil);
+            UIColor *colorHint = origFg ?: ([view isKindOfClass:UILabel.class] ? ((UILabel *)view).textColor : nil);
+            UIFont *boldFont = mappedLightNowPlayingFont(origFont, isPrimaryNowPlayingTextColor(colorHint));
+            if (boldFont && (!origFont || ![origFont isEqual:boldFont])) {
+                [mut addAttribute:NSFontAttributeName value:boldFont range:range];
                 changed = YES;
             }
         }
@@ -1761,6 +1814,11 @@ static void restoreForegroundOnView(UIView *v) {
             lbl.textColor = origTC;
             objc_setAssociatedObject(lbl, &kOrigTextColorKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         }
+        UIFont *origFont = objc_getAssociatedObject(lbl, &kOrigFontKey);
+        if (origFont) {
+            lbl.font = origFont;
+            objc_setAssociatedObject(lbl, &kOrigFontKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        }
     }
     UIColor *origTint = objc_getAssociatedObject(v, &kOrigTintColorKey);
     if (origTint) {
@@ -1905,19 +1963,58 @@ static BOOL isSheetOrModalContainerView(UIView *v) {
             strstr(cn, "NavigationUI_Sheet") != NULL);
 }
 
+static BOOL isFullScreenModalHost(UIView *host) {
+    if (!host) return NO;
+    UIView *probes[3] = { host, host.subviews.firstObject, host.subviews.firstObject.subviews.firstObject };
+    for (int i = 0; i < 3; i++) {
+        UIView *p = probes[i];
+        if (!p) continue;
+        if ([p.nextResponder isKindOfClass:UIViewController.class]) {
+            UIViewController *vc = (UIViewController *)p.nextResponder;
+            UIModalPresentationStyle mps = vc.modalPresentationStyle;
+            if (mps == UIModalPresentationFullScreen || mps == UIModalPresentationOverFullScreen) {
+                return YES;
+            }
+            if (vc.presentationController) {
+                const char *pcn = class_getName(vc.presentationController.class);
+                if (pcn && strstr(pcn, "Fullscreen") != NULL) {
+                    return YES;
+                }
+            }
+        }
+    }
+    CGSize hostSz = host.bounds.size;
+    if (hostSz.height <= 1.0 || hostSz.width <= 1.0) {
+        return YES;
+    }
+    UIWindow *win = host.window;
+    if (win) {
+        CGSize winSz = win.bounds.size;
+        if (winSz.width > 200.0 && winSz.height > 200.0 &&
+            hostSz.height >= winSz.height - 16.0 && hostSz.width >= winSz.width - 8.0) {
+            return YES;
+        }
+    }
+    return NO;
+}
+
 static UIView * _Nullable enclosingSheetContainer(UIView *v) {
     UIView *cur = v;
     UIView *fallback = nil;
     for (int depth = 0; cur && depth < 18; depth++) {
         if (isSystemGlassSheetContainerView(cur)) {
-            // Prefer outermost UIDropShadowView when present (e.g. above _UIDropShadowClippingView)
-            fallback = cur;
-            const char *cn = class_getName(cur.class);
-            if (cn && (strstr(cn, "UIDropShadowView") != NULL || strstr(cn, "_UIPopoverView") != NULL)) {
-                return cur;
+            if (!isFullScreenModalHost(cur)) {
+                // Prefer outermost non-fullscreen UIDropShadowView when present (e.g. above _UIDropShadowClippingView)
+                fallback = cur;
+                const char *cn = class_getName(cur.class);
+                if (cn && (strstr(cn, "UIDropShadowView") != NULL || strstr(cn, "_UIPopoverView") != NULL)) {
+                    return cur;
+                }
             }
         } else if (!fallback && isSheetOrModalContainerView(cur)) {
-            fallback = cur;
+            if (!isFullScreenModalHost(cur)) {
+                fallback = cur;
+            }
         }
         if ([cur isKindOfClass:UIWindow.class]) break;
         cur = cur.superview;
@@ -1932,8 +2029,9 @@ static BOOL isInsideSheetContainer(UIView *v) {
 static BOOL subtreeContainsProtectedDarkView(UIView *root);
 
 static BOOL sheetHostHasGlassBackdrop(UIView *sheetHost) {
-    if (!sheetHost) return NO;
+    if (!sheetHost || isFullScreenModalHost(sheetHost)) return NO;
     if (isSystemGlassSheetContainerView(sheetHost)) return YES;
+    CGFloat minBackW = MAX(180.0, sheetHost.bounds.size.width * 0.70);
     __block BOOL foundVE = NO;
     __block int checked = 0;
     forEachView(sheetHost, ^(UIView *sub, BOOL *stop) {
@@ -1941,7 +2039,9 @@ static BOOL sheetHostHasGlassBackdrop(UIView *sheetHost) {
             *stop = YES;
             return;
         }
-        if ([sub isKindOfClass:UIVisualEffectView.class]) {
+        if ([sub isKindOfClass:UIVisualEffectView.class] &&
+            sub.bounds.size.width >= minBackW &&
+            sub.bounds.size.height >= 120.0) {
             foundVE = YES;
             *stop = YES;
         }
@@ -2092,6 +2192,136 @@ static void applyLightInvertFilterIfNeeded(UIView *v) {
     }
 }
 
+static BOOL isToolbarChipVisualEffectView(UIVisualEffectView *ve) {
+    if (!ve || isInsideOwnView(ve)) return NO;
+    UIView *cur = ve.superview;
+    for (int d = 0; cur && d < 6; d++) {
+        const char *cn = class_getName(cur.class);
+        if (cn && (strstr(cn, "ToolbarChipControl") != NULL ||
+                   strstr(cn, "ToolbarChipCell") != NULL ||
+                   strstr(cn, "Toolbar_ChipKit") != NULL)) {
+            return YES;
+        }
+        NSString *aid = cur.accessibilityIdentifier;
+        if (aid && [aid hasPrefix:@"PlaylistCuration."]) {
+            return YES;
+        }
+        cur = cur.superview;
+    }
+    return NO;
+}
+
+static BOOL isGlassVisualEffect(UIVisualEffect * _Nullable eff) {
+    if (!eff) return NO;
+    const char *cn = class_getName(eff.class);
+    return cn && strstr(cn, "GlassEffect") != NULL;
+}
+
+static UIVisualEffect *createLightToolbarChipEffect(BOOL *outIsGlass) {
+    BOOL glassActive = atomic_load_explicit(&gLiquidGlassTabBarActive, memory_order_relaxed) ||
+                       atomic_load_explicit(&gLiquidGlassNowPlayingBarActive, memory_order_relaxed);
+    if (glassActive) {
+        Class glassCls = NSClassFromString(@"UIGlassEffect");
+        SEL effSel = NSSelectorFromString(@"effectWithStyle:");
+        if (glassCls && [glassCls respondsToSelector:effSel]) {
+            UIVisualEffect *glass = ((UIVisualEffect *(*)(id, SEL, NSInteger))objc_msgSend)(glassCls, effSel, 0);
+            if (glass) {
+                if (outIsGlass) *outIsGlass = YES;
+                return glass;
+            }
+        }
+    }
+    if (outIsGlass) *outIsGlass = NO;
+    if (@available(iOS 13.0, *)) {
+        return [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemUltraThinMaterialLight];
+    }
+    return [UIBlurEffect effectWithStyle:UIBlurEffectStyleExtraLight];
+}
+
+static void applyLightToolbarChipEffectOnView(UIVisualEffectView *ve, UIVisualEffect * _Nullable origEffectHint) {
+    if (!ve || !isToolbarChipVisualEffectView(ve)) return;
+    UIVisualEffect *curEff = origEffectHint ?: ve.effect;
+    if (!objc_getAssociatedObject(ve, &kOrigVisualEffectKey) && curEff && !isGlassVisualEffect(curEff)) {
+        objc_setAssociatedObject(ve, &kOrigVisualEffectKey, curEff, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+
+    if (@available(iOS 13.0, *)) {
+        if (ve.overrideUserInterfaceStyle != UIUserInterfaceStyleLight) {
+            if (!objc_getAssociatedObject(ve, &kOrigOverrideStyleKey)) {
+                objc_setAssociatedObject(ve, &kOrigOverrideStyleKey, @(ve.overrideUserInterfaceStyle), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            }
+            ve.overrideUserInterfaceStyle = UIUserInterfaceStyleLight;
+            if (@available(iOS 17.0, *)) {
+                ve.traitOverrides.userInterfaceStyle = UIUserInterfaceStyleLight;
+            }
+        }
+    }
+
+    BOOL isGlass = NO;
+    UIVisualEffect *targetEff = createLightToolbarChipEffect(&isGlass);
+    if (isGlass) {
+        if (!isGlassVisualEffect(ve.effect)) {
+            ve.effect = targetEff;
+        }
+        SEL getCornerSel = NSSelectorFromString(@"cornerConfiguration");
+        SEL setCornerSel = NSSelectorFromString(@"setCornerConfiguration:");
+        Class cornerCls = NSClassFromString(@"UICornerConfiguration");
+        SEL capSel = NSSelectorFromString(@"capsuleConfiguration");
+        if (cornerCls && [cornerCls respondsToSelector:capSel] &&
+            [ve respondsToSelector:getCornerSel] && [ve respondsToSelector:setCornerSel]) {
+            if (!objc_getAssociatedObject(ve, &kOrigCornerConfigKey)) {
+                id origCorner = ((id (*)(id, SEL))objc_msgSend)(ve, getCornerSel);
+                objc_setAssociatedObject(ve, &kOrigCornerConfigKey, origCorner ?: NSNull.null, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            }
+            id capCfg = ((id (*)(id, SEL))objc_msgSend)(cornerCls, capSel);
+            if (capCfg) {
+                ((void (*)(id, SEL, id))objc_msgSend)(ve, setCornerSel, capCfg);
+                if ([ve.contentView respondsToSelector:setCornerSel]) {
+                    ((void (*)(id, SEL, id))objc_msgSend)(ve.contentView, setCornerSel, capCfg);
+                }
+            }
+        }
+        // Subtle Apple light-gray glass fill matching Liked Songs filter chips ("悲伤"/"爱"/"流行")
+        // so playlist toolbar chips ("复制"/"排序"/"选择") stand out cleanly on pure white backgrounds.
+        if (!objc_getAssociatedObject(ve, &kOrigVEContentBgKey)) {
+            objc_setAssociatedObject(ve, &kOrigVEContentBgKey, ve.contentView.backgroundColor ?: NSNull.null, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        }
+        ve.contentView.clipsToBounds = YES;
+        ve.contentView.backgroundColor = [UIColor colorWithRed:0.0 green:0.0 blue:0.03 alpha:0.075];
+    } else {
+        ve.effect = targetEff;
+        if (!objc_getAssociatedObject(ve, &kOrigVEContentBgKey)) {
+            objc_setAssociatedObject(ve, &kOrigVEContentBgKey, ve.contentView.backgroundColor ?: NSNull.null, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        }
+        ve.contentView.backgroundColor = [UIColor colorWithRed:0.918 green:0.918 blue:0.938 alpha:0.94];
+    }
+}
+
+static void restoreToolbarChipEffectOnView(UIVisualEffectView *ve) {
+    if (!ve) return;
+    UIVisualEffect *origEff = objc_getAssociatedObject(ve, &kOrigVisualEffectKey);
+    if (origEff) {
+        ve.effect = origEff;
+        objc_setAssociatedObject(ve, &kOrigVisualEffectKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    id origCorner = objc_getAssociatedObject(ve, &kOrigCornerConfigKey);
+    if (origCorner) {
+        SEL setCornerSel = NSSelectorFromString(@"setCornerConfiguration:");
+        if ([ve respondsToSelector:setCornerSel]) {
+            ((void (*)(id, SEL, id))objc_msgSend)(ve, setCornerSel, origCorner == NSNull.null ? nil : origCorner);
+        }
+        if ([ve.contentView respondsToSelector:setCornerSel]) {
+            ((void (*)(id, SEL, id))objc_msgSend)(ve.contentView, setCornerSel, origCorner == NSNull.null ? nil : origCorner);
+        }
+        objc_setAssociatedObject(ve, &kOrigCornerConfigKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    id origContentBg = objc_getAssociatedObject(ve, &kOrigVEContentBgKey);
+    if (origContentBg) {
+        ve.contentView.backgroundColor = (origContentBg == NSNull.null) ? nil : (UIColor *)origContentBg;
+        objc_setAssociatedObject(ve, &kOrigVEContentBgKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+}
+
 static void syncSheetAndVisualEffectStyle(UIView *v) {
     if (!v || isInsideOwnView(v)) return;
     if (@available(iOS 13.0, *)) {
@@ -2109,6 +2339,9 @@ static void syncSheetAndVisualEffectStyle(UIView *v) {
         }
 
         if (!EeveeIsLightThemeActive()) {
+            if (isVE) {
+                restoreToolbarChipEffectOnView((UIVisualEffectView *)v);
+            }
             NSNumber *orig = objc_getAssociatedObject(v, &kOrigOverrideStyleKey);
             if (orig) {
                 UIUserInterfaceStyle origStyle = (UIUserInterfaceStyle)orig.integerValue;
@@ -2125,6 +2358,10 @@ static void syncSheetAndVisualEffectStyle(UIView *v) {
 
         BOOL protDark = NO;
         if (isInSkippedContext(v, &protDark) || (isSheet && subtreeContainsProtectedDarkView(v))) {
+            return;
+        }
+        if (isVE && isToolbarChipVisualEffectView((UIVisualEffectView *)v)) {
+            applyLightToolbarChipEffectOnView((UIVisualEffectView *)v, nil);
             return;
         }
         // Spotify hardcodes overrideUserInterfaceStyle = .dark on UIDropShadowView, Sheet containers,
@@ -2496,6 +2733,7 @@ static void EeveeApplyThemeToSingleView(UIView *v) {
         if ([v isKindOfClass:UILabel.class] && !isObjectPinned(v)) {
             UILabel *lbl = (UILabel *)v;
             UIColor *liveTC = lbl.textColor;
+            UIColor *origColorHint = objc_getAssociatedObject(lbl, &kOrigTextColorKey) ?: liveTC;
             if (liveTC && (isSpotifyGreen(liveTC) || isHighSaturationColor(liveTC))) {
                 objc_setAssociatedObject(lbl, &kOrigTextColorKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
             } else {
@@ -2505,8 +2743,14 @@ static void EeveeApplyThemeToSingleView(UIView *v) {
                     if (!objc_getAssociatedObject(lbl, &kOrigTextColorKey)) {
                         objc_setAssociatedObject(lbl, &kOrigTextColorKey, baseTC, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
                     }
+                    if (isInsideNowPlayingBar(lbl) && !isPrimaryNowPlayingTextColor(baseTC)) {
+                        mappedTC = [UIColor colorWithWhite:0.26 alpha:0.92];
+                    }
                     lbl.textColor = mappedTC;
                 }
+            }
+            if (isInsideNowPlayingBar(lbl)) {
+                applyLightFontToNowPlayingLabel(lbl, origColorHint);
             }
             NSAttributedString *baseAttr = objc_getAssociatedObject(lbl, &kOrigAttrTextKey) ?: lbl.attributedText;
             if (baseAttr.length > 0) {
@@ -3368,7 +3612,17 @@ static void installAdaptiveThemeHooksOnce(void) {
                         if (color && (selfObj.window || isInsideVisibleStockTabBar(selfObj)) && !isInSkippedContext(selfObj, &prot) && !isOverColoredOrPhotoSurface(selfObj)) {
                             UIColor *mapped = mapLightTextToDarkForView(color, selfObj);
                             if (mapped) {
-                                objc_setAssociatedObject(selfObj, &kOrigTextColorKey, color, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+                                UIColor *origColor = color;
+                                objc_setAssociatedObject(selfObj, &kOrigTextColorKey, origColor, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+                                if (isInsideNowPlayingBar(selfObj)) {
+                                    if (!isPrimaryNowPlayingTextColor(origColor)) {
+                                        mapped = [UIColor colorWithWhite:0.26 alpha:0.92];
+                                    }
+                                    BOOL prev = gThemeApplying;
+                                    gThemeApplying = YES;
+                                    applyLightFontToNowPlayingLabel(selfObj, origColor);
+                                    gThemeApplying = prev;
+                                }
                                 color = mapped;
                                 if (!isInsideVisibleStockTabBar(selfObj)) {
                                     scheduleSiblingEncoreIconsSync(selfObj);
@@ -3381,6 +3635,35 @@ static void installAdaptiveThemeHooksOnce(void) {
                         }
                     }
                     if (orig) ((void (*)(id, SEL, UIColor *))orig)(selfObj, sel, color);
+                });
+                if (!class_addMethod(UILabel.class, sel, imp, types)) orig = method_setImplementation(m, imp);
+            }
+        }
+
+        // 1B. UILabel.setFont: (enhance mini player title/artist legibility in Light mode, restored losslessly in Dark mode)
+        {
+            SEL sel = @selector(setFont:);
+            Method m = class_getInstanceMethod(UILabel.class, sel);
+            if (m) {
+                const char *types = method_getTypeEncoding(m);
+                __block IMP orig = method_getImplementation(m);
+                IMP imp = imp_implementationWithBlock(^(UILabel *selfObj, UIFont *font) {
+                    if (EeveeIsLightThemeActive() && !gThemeApplying && NSThread.isMainThread && font &&
+                        selfObj.window && !isInsideOwnView(selfObj) && !isObjectPinned(selfObj) &&
+                        isInsideNowPlayingBar(selfObj)) {
+                        BOOL prot = NO;
+                        if (!isInSkippedContext(selfObj, &prot) && !isOverColoredOrPhotoSurface(selfObj)) {
+                            UIColor *origTC = objc_getAssociatedObject(selfObj, &kOrigTextColorKey) ?: selfObj.textColor;
+                            UIFont *boldFont = mappedLightNowPlayingFont(font, isPrimaryNowPlayingTextColor(origTC));
+                            if (boldFont) {
+                                objc_setAssociatedObject(selfObj, &kOrigFontKey, font, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+                                font = boldFont;
+                            }
+                        }
+                    } else if (!gThemeApplying && NSThread.isMainThread && !EeveeIsLightThemeActive()) {
+                        objc_setAssociatedObject(selfObj, &kOrigFontKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+                    }
+                    if (orig) ((void (*)(id, SEL, UIFont *))orig)(selfObj, sel, font);
                 });
                 if (!class_addMethod(UILabel.class, sel, imp, types)) orig = method_setImplementation(m, imp);
             }
@@ -3619,6 +3902,35 @@ static void installAdaptiveThemeHooksOnce(void) {
                     if (orig) ((void (*)(id, SEL, BOOL))orig)(selfObj, sel, hidden);
                 });
                 if (!class_addMethod(UIView.class, sel, imp, types)) orig = method_setImplementation(m, imp);
+            }
+        }
+
+        // 8B. UIVisualEffectView.setEffect: (keep playlist ToolbarChip buttons on light Liquid Glass / light blur in Light mode!)
+        {
+            SEL sel = @selector(setEffect:);
+            Method m = class_getInstanceMethod(UIVisualEffectView.class, sel);
+            if (m) {
+                const char *types = method_getTypeEncoding(m);
+                __block IMP orig = method_getImplementation(m);
+                IMP imp = imp_implementationWithBlock(^(UIVisualEffectView *selfObj, UIVisualEffect *effect) {
+                    if (EeveeIsLightThemeActive() && !gThemeApplying && NSThread.isMainThread &&
+                        effect && !isGlassVisualEffect(effect) && isToolbarChipVisualEffectView(selfObj)) {
+                        BOOL prot = NO;
+                        if (!isInSkippedContext(selfObj, &prot)) {
+                            objc_setAssociatedObject(selfObj, &kOrigVisualEffectKey, effect, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+                            BOOL prev = gThemeApplying;
+                            gThemeApplying = YES;
+                            BOOL isGlass = NO;
+                            UIVisualEffect *replacement = createLightToolbarChipEffect(&isGlass);
+                            if (orig) ((void (*)(id, SEL, UIVisualEffect *))orig)(selfObj, sel, replacement);
+                            applyLightToolbarChipEffectOnView(selfObj, effect);
+                            gThemeApplying = prev;
+                            return;
+                        }
+                    }
+                    if (orig) ((void (*)(id, SEL, UIVisualEffect *))orig)(selfObj, sel, effect);
+                });
+                if (!class_addMethod(UIVisualEffectView.class, sel, imp, types)) orig = method_setImplementation(m, imp);
             }
         }
 
