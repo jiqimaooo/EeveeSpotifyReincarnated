@@ -23,6 +23,7 @@ static CFMutableSetRef gHookedStatusBarClasses = NULL;
 
 static char kOwnViewKey;
 static char kOrigBgColorKey;
+static char kOrigWindowBgColorKey;
 static char kOrigLayerBgKey;
 static char kOrigTextColorKey;
 static char kOrigAttrTextKey;
@@ -58,11 +59,18 @@ static char kOrigKeyboardAppearanceKey;
 static char kOrigDefaultTextAttrsKey;
 static char kOrigTypingAttrsKey;
 static char kOrigLayerContentsKey;
+static char kSampledCardBgCacheKey;
+static char kPendingCardResyncKey;
+static char kLastSyncedCardContentsKey;
+static char kCellLayoutSyncKey;
 
 static NSString * const kEeveeAppearanceChangedNotification = @"EeveeAppearanceChanged";
+static NSString * const kLastObservedSystemStyleDefaultsKey = @"eeveeLastObservedSystemStyle";
 
 static void EeveeApplyThemeToSingleView(UIView *v);
 static void EeveeRefreshThemeAcrossAllWindows(BOOL animated);
+static void syncSystemThemeIfChanged(BOOL animated);
+static void syncWindowBackground(UIWindow *w);
 static void installEncoreIconHooksIfNeeded(void);
 static void installStockTabBarInteractionHookIfNeeded(void);
 static BOOL isSheetOrModalContainerView(UIView *v);
@@ -70,6 +78,8 @@ static UIView * _Nullable enclosingSheetContainer(UIView *v);
 static BOOL isSheetBackdropCanvas(UIView * _Nullable view, CGSize sz);
 static BOOL isInsideSheetContainer(UIView *v);
 static BOOL viewHasHighSatBg(UIView *u);
+static BOOL isInsideDarkOrColoredPromoCard(UIView *v);
+static void schedulePromoCardSubtreeResync(UIView * _Nullable view);
 
 #pragma mark - Helpers & Guards
 
@@ -134,36 +144,81 @@ static UIView * _Nullable ownerViewForLayer(CALayer *layer) {
     return nil;
 }
 
-static UIUserInterfaceStyle currentSystemInterfaceStyle(void) {
+static void persistObservedSystemStyle(UIUserInterfaceStyle style) {
+    if (style != UIUserInterfaceStyleLight && style != UIUserInterfaceStyleDark) return;
+    static UIUserInterfaceStyle sLastSaved = UIUserInterfaceStyleUnspecified;
+    if (sLastSaved == style) return;
+    sLastSaved = style;
+    [NSUserDefaults.standardUserDefaults setInteger:(NSInteger)style forKey:kLastObservedSystemStyleDefaultsKey];
+}
+
+static UIUserInterfaceStyle currentSystemInterfaceStyleForWindow(UIWindow * _Nullable hintWindow) {
     if (@available(iOS 13.0, *)) {
-        for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
-            if (![scene isKindOfClass:UIWindowScene.class]) continue;
-            UIWindowScene *ws = (UIWindowScene *)scene;
-            UIUserInterfaceStyle st = ws.traitCollection.userInterfaceStyle;
-            if (st == UIUserInterfaceStyleLight || st == UIUserInterfaceStyleDark) {
-                return st;
+        if (hintWindow) {
+            UIWindowScene *hws = hintWindow.windowScene;
+            if (hws) {
+                UIUserInterfaceStyle hst = hws.traitCollection.userInterfaceStyle;
+                if (hst == UIUserInterfaceStyleLight || hst == UIUserInterfaceStyleDark) {
+                    persistObservedSystemStyle(hst);
+                    return hst;
+                }
             }
-            for (UIWindow *w in ws.windows) {
-                if (w.overrideUserInterfaceStyle == UIUserInterfaceStyleUnspecified) {
-                    UIUserInterfaceStyle wst = w.traitCollection.userInterfaceStyle;
-                    if (wst == UIUserInterfaceStyleLight || wst == UIUserInterfaceStyleDark) {
-                        return wst;
+            if (hintWindow.overrideUserInterfaceStyle == UIUserInterfaceStyleUnspecified) {
+                UIUserInterfaceStyle wt = hintWindow.traitCollection.userInterfaceStyle;
+                if (wt == UIUserInterfaceStyleLight || wt == UIUserInterfaceStyleDark) {
+                    persistObservedSystemStyle(wt);
+                    return wt;
+                }
+            }
+        }
+        UIApplication *app = UIApplication.sharedApplication;
+        if (app) {
+            for (UIScene *scene in app.connectedScenes) {
+                if (![scene isKindOfClass:UIWindowScene.class]) continue;
+                UIWindowScene *ws = (UIWindowScene *)scene;
+                UIUserInterfaceStyle st = ws.traitCollection.userInterfaceStyle;
+                if (st == UIUserInterfaceStyleLight || st == UIUserInterfaceStyleDark) {
+                    persistObservedSystemStyle(st);
+                    return st;
+                }
+                for (UIWindow *w in ws.windows) {
+                    if (w.overrideUserInterfaceStyle == UIUserInterfaceStyleUnspecified) {
+                        UIUserInterfaceStyle wst = w.traitCollection.userInterfaceStyle;
+                        if (wst == UIUserInterfaceStyleLight || wst == UIUserInterfaceStyleDark) {
+                            persistObservedSystemStyle(wst);
+                            return wst;
+                        }
                     }
                 }
             }
         }
         UIUserInterfaceStyle screenStyle = UIScreen.mainScreen.traitCollection.userInterfaceStyle;
         if (screenStyle == UIUserInterfaceStyleLight || screenStyle == UIUserInterfaceStyleDark) {
+            persistObservedSystemStyle(screenStyle);
             return screenStyle;
+        }
+        UIUserInterfaceStyle currentTraitStyle = UITraitCollection.currentTraitCollection.userInterfaceStyle;
+        if (currentTraitStyle == UIUserInterfaceStyleLight || currentTraitStyle == UIUserInterfaceStyleDark) {
+            return currentTraitStyle;
+        }
+        // Cold-launch constructor runs before UIApplicationMain / connectedScenes exist; reuse the last
+        // observed real OS style so "Follow System" in Light mode never flashes a Dark splash frame.
+        NSInteger saved = [NSUserDefaults.standardUserDefaults integerForKey:kLastObservedSystemStyleDefaultsKey];
+        if (saved == UIUserInterfaceStyleLight || saved == UIUserInterfaceStyleDark) {
+            return (UIUserInterfaceStyle)saved;
         }
     }
     return UIUserInterfaceStyleDark;
 }
 
-static BOOL computeShouldUseLightTheme(NSInteger mode) {
+static BOOL computeShouldUseLightThemeForWindow(NSInteger mode, UIWindow * _Nullable hintWindow) {
     if (mode == 1) return YES;
     if (mode == 2) return NO;
-    return currentSystemInterfaceStyle() == UIUserInterfaceStyleLight;
+    return currentSystemInterfaceStyleForWindow(hintWindow) == UIUserInterfaceStyleLight;
+}
+
+static BOOL computeShouldUseLightTheme(NSInteger mode) {
+    return computeShouldUseLightThemeForWindow(mode, nil);
 }
 
 NSInteger EeveeGetAppearanceMode(void) {
@@ -672,54 +727,323 @@ static BOOL isHighSaturationColor(UIColor * _Nullable color) {
     return (maxC - minC) > 0.14;
 }
 
+// Closes the 0.09..0.14 chroma gap against mapDarkBgToLightSized while excluding pastel light washes (luma >= 0.74).
+static BOOL isTintedSurfaceColor(UIColor * _Nullable color) {
+    CGFloat r = 0, g = 0, b = 0, a = 0;
+    if (!isColorVisible(color, &r, &g, &b, &a)) return NO;
+    if (a < 0.35) return NO;
+    CGFloat maxC = MAX(r, MAX(g, b));
+    CGFloat minC = MIN(r, MIN(g, b));
+    CGFloat luma = 0.299 * r + 0.587 * g + 0.114 * b;
+    return ((maxC - minC) > 0.085 && luma < 0.74);
+}
+
+// Detects dark background colors that Light Mode intentionally keeps dark (e.g. translucent dark pills like
+// "Preview playlist" rgba(0,0,0,0.45), tinted dark card fills, or mid-dark fills with 0.32 < luma < 0.46)
+// without matching standard neutral dark surfaces that mapDarkBgToLightSized converts to white/light-gray.
+static BOOL isPreservedDarkSurfaceColor(UIColor * _Nullable color, UIView * _Nullable view, CGSize sz) {
+    CGFloat r = 0, g = 0, b = 0, a = 0;
+    if (!isColorVisible(color, &r, &g, &b, &a)) return NO;
+    if (a < 0.28) return NO;
+    CGFloat luma = 0.299 * r + 0.587 * g + 0.114 * b;
+    if (luma >= 0.46) return NO;
+    if (isTintedSurfaceColor(color)) return YES;
+    if (view && isSheetBackdropCanvas(view, sz)) return NO;
+    if (a < 0.55) {
+        if (view) {
+            UIWindow *win = view.window;
+            CGFloat winH = win ? win.bounds.size.height : 844.0;
+            CGFloat h = (sz.height > 0.0) ? sz.height : view.bounds.size.height;
+            if (h >= winH * 0.55) return NO;
+        }
+        return (luma < 0.38);
+    }
+    return (luma > 0.32);
+}
+
+static BOOL gradientLayerHasDarkOrTintedSurface(CAGradientLayer * _Nullable gl) {
+    if (!gl || gl.hidden || gl.opacity < 0.2 || isLayerInterceptedBG(gl)) return NO;
+    // Already remapped to a light pastel/white gradient by our theme engine
+    if (objc_getAssociatedObject(gl, &kOrigGradColorsKey) != nil) return NO;
+    NSArray *colors = gl.colors;
+    if (colors.count == 0) return NO;
+    for (id obj in colors) {
+        if (!obj || CFGetTypeID((__bridge CFTypeRef)obj) != CGColorGetTypeID()) continue;
+        UIColor *u = [UIColor colorWithCGColor:(__bridge CGColorRef)obj];
+        CGFloat r = 0, g = 0, b = 0, a = 0;
+        if (!isColorVisible(u, &r, &g, &b, &a)) continue;
+        if (a < 0.30) continue;
+        CGFloat luma = 0.299 * r + 0.587 * g + 0.114 * b;
+        if (isTintedSurfaceColor(u) || luma < 0.45) {
+            return YES;
+        }
+    }
+    return NO;
+}
+
 static BOOL viewHasHighSatBg(UIView *u) {
     if (!u || u.hidden || u.alpha < 0.2) return NO;
     // If our Liquid Glass background interceptor cleared this layer (e.g. Mini Player card),
     // the visual surface underneath is translucent light glass, NOT the intercepted album color!
     if (isLayerInterceptedBG(u.layer)) return NO;
     UIColor *origBg = objc_getAssociatedObject(u, &kOrigBgColorKey) ?: u.backgroundColor;
-    if (isHighSaturationColor(origBg)) return YES;
+    if (isTintedSurfaceColor(origBg)) return YES;
     if (u.layer.backgroundColor) {
         UIColor *lbg = [UIColor colorWithCGColor:u.layer.backgroundColor];
-        if (isHighSaturationColor(lbg)) return YES;
+        if (isTintedSurfaceColor(lbg)) return YES;
+    }
+    if ([u.layer isKindOfClass:CAGradientLayer.class] &&
+        gradientLayerHasDarkOrTintedSurface((CAGradientLayer *)u.layer)) {
+        return YES;
     }
     if ([u.layer isKindOfClass:CAShapeLayer.class]) {
         CAShapeLayer *sh = (CAShapeLayer *)u.layer;
         UIColor *sf = objc_getAssociatedObject(sh, &kOrigShapeFillKey) ?: (sh.fillColor ? [UIColor colorWithCGColor:sh.fillColor] : nil);
-        if (isHighSaturationColor(sf)) return YES;
+        if (isTintedSurfaceColor(sf)) return YES;
     }
     for (CALayer *sl in u.layer.sublayers) {
         if (sl.hidden || sl.opacity < 0.2 || [sl.delegate isKindOfClass:UIView.class] || isLayerInterceptedBG(sl)) continue;
-        if ([sl isKindOfClass:CAShapeLayer.class] &&
-            sl.bounds.size.width >= u.bounds.size.width * 0.75 &&
-            sl.bounds.size.height >= u.bounds.size.height * 0.70) {
+        BOOL fillsHost = (sl.bounds.size.width >= u.bounds.size.width * 0.75 &&
+                          sl.bounds.size.height >= u.bounds.size.height * 0.70);
+        if (!fillsHost) continue;
+        if ([sl isKindOfClass:CAShapeLayer.class]) {
             CAShapeLayer *sh = (CAShapeLayer *)sl;
             UIColor *sf = objc_getAssociatedObject(sh, &kOrigShapeFillKey) ?: (sh.fillColor ? [UIColor colorWithCGColor:sh.fillColor] : nil);
-            if (isHighSaturationColor(sf)) return YES;
+            if (isTintedSurfaceColor(sf)) return YES;
+        } else if ([sl isKindOfClass:CAGradientLayer.class]) {
+            if (gradientLayerHasDarkOrTintedSurface((CAGradientLayer *)sl)) return YES;
+        } else if (sl.backgroundColor) {
+            UIColor *slbg = [UIColor colorWithCGColor:sl.backgroundColor];
+            if (isTintedSurfaceColor(slbg)) return YES;
         }
     }
     return NO;
 }
 
+static BOOL viewHasPreservedDarkBg(UIView *u) {
+    if (!u || u.hidden || u.alpha < 0.2 || isLayerInterceptedBG(u.layer)) return NO;
+    CGSize sz = u.bounds.size;
+    if (isPreservedDarkSurfaceColor(u.backgroundColor, u, sz)) return YES;
+    if (u.layer.backgroundColor) {
+        UIColor *lbg = [UIColor colorWithCGColor:u.layer.backgroundColor];
+        if (isPreservedDarkSurfaceColor(lbg, u, sz)) return YES;
+    }
+    if ([u.layer isKindOfClass:CAShapeLayer.class]) {
+        CAShapeLayer *sh = (CAShapeLayer *)u.layer;
+        if (sh.fillColor && isPreservedDarkSurfaceColor([UIColor colorWithCGColor:sh.fillColor], u, sh.bounds.size)) {
+            return YES;
+        }
+    }
+    for (CALayer *sl in u.layer.sublayers) {
+        if (sl.hidden || sl.opacity < 0.2 || [sl.delegate isKindOfClass:UIView.class] || isLayerInterceptedBG(sl)) continue;
+        BOOL fillsHost = (sz.width > 1.0 && sz.height > 1.0 &&
+                          sl.bounds.size.width >= sz.width * 0.75 &&
+                          sl.bounds.size.height >= sz.height * 0.70);
+        if (!fillsHost) continue;
+        if ([sl isKindOfClass:CAShapeLayer.class]) {
+            CAShapeLayer *sh = (CAShapeLayer *)sl;
+            if (sh.fillColor && isPreservedDarkSurfaceColor([UIColor colorWithCGColor:sh.fillColor], u, sl.bounds.size)) {
+                return YES;
+            }
+        } else if (sl.backgroundColor) {
+            if (isPreservedDarkSurfaceColor([UIColor colorWithCGColor:sl.backgroundColor], u, sl.bounds.size)) {
+                return YES;
+            }
+        }
+    }
+    return NO;
+}
+
+static BOOL evaluate4x4RGBAIsDarkOrTinted(const uint8_t pixels[4 * 4 * 4]) {
+    int opaque = 0;
+    double sumLuma = 0.0;
+    double sumSpread = 0.0;
+    for (int i = 0; i < 16; i++) {
+        uint8_t a = pixels[i * 4 + 3];
+        if (a < 72) continue;
+        opaque++;
+        double af = (double)a / 255.0;
+        double r = MIN(1.0, ((double)pixels[i * 4 + 0] / 255.0) / af);
+        double g = MIN(1.0, ((double)pixels[i * 4 + 1] / 255.0) / af);
+        double b = MIN(1.0, ((double)pixels[i * 4 + 2] / 255.0) / af);
+        double luma = 0.299 * r + 0.587 * g + 0.114 * b;
+        double spread = MAX(r, MAX(g, b)) - MIN(r, MIN(g, b));
+        sumLuma += luma;
+        sumSpread += spread;
+    }
+    if (opaque < 10) return NO;
+    double avgLuma = sumLuma / (double)opaque;
+    double avgSpread = sumSpread / (double)opaque;
+    return (avgLuma < 0.50 || (avgLuma < 0.70 && avgSpread > 0.085));
+}
+
+static BOOL cgImageLooksDarkOrTintedSurface(CGImageRef _Nullable cgImg) {
+    if (!cgImg) return NO;
+    uint8_t pixels[4 * 4 * 4];
+    memset(pixels, 0, sizeof(pixels));
+    CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+    if (!cs) return NO;
+    CGContextRef ctx = CGBitmapContextCreate(pixels, 4, 4, 8, 4 * 4, cs,
+                                             kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
+    CGColorSpaceRelease(cs);
+    if (!ctx) return NO;
+    CGContextSetInterpolationQuality(ctx, kCGInterpolationLow);
+    CGContextDrawImage(ctx, CGRectMake(0, 0, 4, 4), cgImg);
+    CGContextRelease(ctx);
+    return evaluate4x4RGBAIsDarkOrTinted(pixels);
+}
+
+static BOOL isExcludedFromCardBackingSample(UIView *u) {
+    if (!u || u.hidden || u.alpha < 0.2 || isInsideOwnView(u) || isLayerInterceptedBG(u.layer)) return YES;
+    if ([u isKindOfClass:UIVisualEffectView.class] ||
+        [u isKindOfClass:UILabel.class] ||
+        [u isKindOfClass:UIButton.class] ||
+        [u isKindOfClass:UITextField.class] ||
+        [u isKindOfClass:UITextView.class] ||
+        [u isKindOfClass:UIScrollView.class] ||
+        [u isKindOfClass:UITableView.class] ||
+        [u isKindOfClass:UICollectionView.class]) {
+        return YES;
+    }
+    const char *lcn = class_getName(u.layer.class);
+    if (lcn && (strstr(lcn, "Metal") != NULL || strstr(lcn, "AVPlayer") != NULL || strstr(lcn, "Video") != NULL)) {
+        return YES;
+    }
+    return NO;
+}
+
+static BOOL sampleRenderedLayerContentsIsDarkOrTinted(UIView *u, BOOL allowSubtreeRender) {
+    static BOOL sSamplingLayer = NO;
+    if (sSamplingLayer || !NSThread.isMainThread || isExcludedFromCardBackingSample(u)) return NO;
+
+    CGSize sz = u.bounds.size;
+    if (sz.width < 180.0 || sz.height < 96.0) return NO;
+
+    id contents = u.layer.contents;
+    if (!contents && !allowSubtreeRender) return NO;
+
+    uint64_t gen = currentThemeGeneration();
+    uintptr_t contentsPtr = (uintptr_t)(__bridge void *)contents;
+    int rw = (int)llround(sz.width);
+    int rh = (int)llround(sz.height);
+    CFTimeInterval now = CACurrentMediaTime();
+
+    NSDictionary *cache = objc_getAssociatedObject(u, &kSampledCardBgCacheKey);
+    if (cache &&
+        [cache[@"g"] unsignedLongLongValue] == gen &&
+        [cache[@"c"] unsignedLongLongValue] == (unsigned long long)contentsPtr &&
+        [cache[@"w"] intValue] == rw &&
+        [cache[@"h"] intValue] == rh &&
+        [cache[@"s"] boolValue] == allowSubtreeRender &&
+        (now - [cache[@"t"] doubleValue]) < 0.35) {
+        return [cache[@"r"] boolValue];
+    }
+
+    BOOL result = NO;
+    sSamplingLayer = YES;
+    @try {
+        if (contents && CFGetTypeID((__bridge CFTypeRef)contents) == CGImageGetTypeID()) {
+            result = cgImageLooksDarkOrTintedSurface((__bridge CGImageRef)contents);
+        } else if (contents) {
+            // Render ONLY this layer's own backing store (CABackingStore from drawRect:/SwiftUI) via an isolated
+            // childless probe layer so child artwork/labels are never mixed in and drawRect: is never re-entered!
+            uint8_t pixels[4 * 4 * 4];
+            memset(pixels, 0, sizeof(pixels));
+            CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+            if (cs) {
+                CGContextRef ctx = CGBitmapContextCreate(pixels, 4, 4, 8, 4 * 4, cs,
+                                                         kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
+                CGColorSpaceRelease(cs);
+                if (ctx) {
+                    CALayer *probe = [CALayer layer];
+                    probe.bounds = CGRectMake(0, 0, 4, 4);
+                    probe.contents = contents;
+                    probe.contentsGravity = kCAGravityResize;
+                    probe.opacity = u.layer.opacity;
+                    [probe renderInContext:ctx];
+                    CGContextRelease(ctx);
+                    result = evaluate4x4RGBAIsDarkOrTinted(pixels);
+                }
+            }
+        } else if (allowSubtreeRender && u.subviews.count <= 4 && !viewContainsLabel(u)) {
+            // Pure background-only container (no labels, tiny subview count, e.g. SwiftUI LinearGradient host)
+            uint8_t pixels[4 * 4 * 4];
+            memset(pixels, 0, sizeof(pixels));
+            CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+            if (cs) {
+                CGContextRef ctx = CGBitmapContextCreate(pixels, 4, 4, 8, 4 * 4, cs,
+                                                         kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
+                CGColorSpaceRelease(cs);
+                if (ctx) {
+                    CGContextScaleCTM(ctx, 4.0 / sz.width, 4.0 / sz.height);
+                    [u.layer renderInContext:ctx];
+                    CGContextRelease(ctx);
+                    result = evaluate4x4RGBAIsDarkOrTinted(pixels);
+                }
+            }
+        }
+    } @catch (NSException *ex) {
+        (void)ex;
+    } @finally {
+        sSamplingLayer = NO;
+    }
+
+    objc_setAssociatedObject(u, &kSampledCardBgCacheKey, @{
+        @"g": @(gen),
+        @"c": @((unsigned long long)contentsPtr),
+        @"w": @(rw),
+        @"h": @(rh),
+        @"s": @(allowSubtreeRender),
+        @"t": @(now),
+        @"r": @(result),
+    }, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    return result;
+}
+
 static BOOL subtreeHasFullBleedPhoto(UIView *container, CGSize cardSize, int depth) {
-    if (!container || container.hidden || container.alpha < 0.2 || depth > 3) return NO;
+    if (!container || container.hidden || container.alpha < 0.2 || depth > 4) return NO;
     CGSize cs = container.bounds.size;
     if ([container isKindOfClass:UIImageView.class]) {
         UIImageView *iv = (UIImageView *)container;
         if (iv.image && cs.width >= cardSize.width * 0.80 && cs.height >= cardSize.height * 0.72 &&
-            cs.width >= 200.0 && cs.height >= 130.0) {
+            cs.width >= 200.0 && cs.height >= 110.0) {
             return YES;
         }
     }
     const char *lcn = class_getName(container.layer.class);
     if (lcn && strstr(lcn, "AVPlayerLayer") != NULL &&
         cs.width >= cardSize.width * 0.80 && cs.height >= cardSize.height * 0.72 &&
-        cs.width >= 200.0 && cs.height >= 130.0) {
+        cs.width >= 200.0 && cs.height >= 110.0) {
         return YES;
     }
     if (cs.width < cardSize.width * 0.75 || cs.height < cardSize.height * 0.70) return NO;
     for (UIView *sub in container.subviews) {
         if (subtreeHasFullBleedPhoto(sub, cardSize, depth + 1)) return YES;
+    }
+    return NO;
+}
+
+static BOOL subtreeHasDarkOrColoredCardBg(UIView *container, CGSize cardSize, int depth) {
+    if (!container || container.hidden || container.alpha < 0.2 || isInsideOwnView(container) || depth > 3) return NO;
+    CGSize cs = container.bounds.size;
+    if (cs.width < cardSize.width * 0.75 || cs.height < cardSize.height * 0.70) return NO;
+    if (viewHasHighSatBg(container) || viewHasPreservedDarkBg(container)) {
+        return YES;
+    }
+    if ([container isKindOfClass:UIImageView.class]) {
+        UIImageView *iv = (UIImageView *)container;
+        if (iv.image && cs.width >= 180.0 && cs.height >= 96.0) {
+            CGImageRef cg = iv.image.CGImage;
+            if (!cg || cgImageLooksDarkOrTintedSurface(cg)) {
+                return YES;
+            }
+        }
+    }
+    if (sampleRenderedLayerContentsIsDarkOrTinted(container, (depth == 0))) {
+        return YES;
+    }
+    for (UIView *sub in container.subviews) {
+        if (subtreeHasDarkOrColoredCardBg(sub, cardSize, depth + 1)) return YES;
     }
     return NO;
 }
@@ -730,7 +1054,7 @@ static BOOL isOverFullBleedMediaCard(UIView *v) {
     CGFloat winH = win ? win.bounds.size.height : 844.0;
     UIView *branch = v;
     UIView *cur = v.superview;
-    for (int depth = 1; cur && depth <= 8; depth++) {
+    for (int depth = 1; cur && depth <= 14; depth++) {
         if ([cur isKindOfClass:UIScrollView.class] ||
             [cur isKindOfClass:UITableView.class] ||
             [cur isKindOfClass:UICollectionView.class] ||
@@ -738,7 +1062,7 @@ static BOOL isOverFullBleedMediaCard(UIView *v) {
             break;
         }
         CGSize cs = cur.bounds.size;
-        if (cs.width >= 200.0 && cs.height >= 140.0 && cs.height < winH * 0.52) {
+        if (cs.width >= 200.0 && cs.height >= 110.0 && cs.height < winH * 0.52) {
             NSArray<UIView *> *subs = cur.subviews;
             NSUInteger branchIdx = [subs indexOfObjectIdenticalTo:branch];
             if (branchIdx != NSNotFound && branchIdx > 0) {
@@ -767,6 +1091,56 @@ static BOOL isOverFullBleedMediaCard(UIView *v) {
     return NO;
 }
 
+// Detects full-width or inset dark/tinted recommendation/promo cards (e.g. Home "Made For You" showcase cards
+// rendered via tinted/dark fills, gradients, background sibling views, or custom drawRect:/SwiftUI layers).
+static BOOL isInsideDarkOrColoredPromoCard(UIView *v) {
+    if (!v || isInsideNowPlayingBar(v) || isInsideVisibleStockTabBar(v) || isInsideSheetContainer(v)) return NO;
+    UIWindow *win = v.window;
+    CGFloat winH = win ? win.bounds.size.height : 844.0;
+    UIView *branch = v;
+    UIView *cur = v.superview;
+    for (int depth = 1; cur && depth <= 16; depth++) {
+        if ([cur isKindOfClass:UIScrollView.class] ||
+            [cur isKindOfClass:UITableView.class] ||
+            [cur isKindOfClass:UICollectionView.class] ||
+            [cur isKindOfClass:UIWindow.class]) {
+            break;
+        }
+        CGSize cs = cur.bounds.size;
+        if (cs.width >= 200.0 && cs.height >= 110.0 && cs.height < winH * 0.52) {
+            // 1. Direct background on an ancestor card container (tinted fill, gradient, preserved dark, or drawRect backing)
+            if (viewHasHighSatBg(cur) || viewHasPreservedDarkBg(cur) ||
+                sampleRenderedLayerContentsIsDarkOrTinted(cur, NO)) {
+                return YES;
+            }
+            // 2. Sibling background view painted behind v's branch (covers full-width ~92% cards as well as inset cards!)
+            NSArray<UIView *> *subs = cur.subviews;
+            NSUInteger branchIdx = [subs indexOfObjectIdenticalTo:branch];
+            if (branchIdx != NSNotFound && branchIdx > 0) {
+                CGRect vInCur = [cur convertRect:v.bounds fromView:v];
+                CGFloat vArea = vInCur.size.width * vInCur.size.height;
+                if (vArea > 1.0) {
+                    for (NSUInteger i = 0; i < branchIdx; i++) {
+                        UIView *sib = subs[i];
+                        if (isInsideOwnView(sib) || sib.hidden || sib.alpha < 0.2) continue;
+                        CGRect inter = CGRectIntersection(vInCur, sib.frame);
+                        if (CGRectIsNull(inter) || (inter.size.width * inter.size.height) < vArea * 0.45) continue;
+                        if (subtreeHasDarkOrColoredCardBg(sib, cs, 0)) {
+                            return YES;
+                        }
+                    }
+                }
+            }
+        }
+        if ([cur isKindOfClass:UICollectionViewCell.class] || [cur isKindOfClass:UITableViewCell.class]) {
+            break;
+        }
+        branch = cur;
+        cur = cur.superview;
+    }
+    return NO;
+}
+
 static BOOL isOverColoredOrPhotoSurface(UIView *v) {
     if (!v) return NO;
     // Liquid Glass mini player sits on translucent light glass (background intercepted), so its labels/icons turn dark.
@@ -775,14 +1149,15 @@ static BOOL isOverColoredOrPhotoSurface(UIView *v) {
         if (isInsideGlassNowPlayingBar(v)) return NO;
         return isStockNowPlayingBarOnDarkSurface(v);
     }
-    if (isOverFullBleedMediaCard(v) || isInsideBrowseCategoryCard(v)) return YES;
+    if (isOverFullBleedMediaCard(v) || isInsideBrowseCategoryCard(v) || isInsideDarkOrColoredPromoCard(v)) return YES;
 
     UIWindow *win = v.window;
     CGFloat winW = win ? win.bounds.size.width : 400.0;
     CGFloat winH = win ? win.bounds.size.height : 844.0;
 
+    UIView *branch = v;
     UIView *cur = v;
-    for (int depth = 0; cur && depth < 10; depth++) {
+    for (int depth = 0; cur && depth < 16; depth++) {
         if ([cur isKindOfClass:UIScrollView.class] ||
             [cur isKindOfClass:UITableView.class] ||
             [cur isKindOfClass:UICollectionView.class] ||
@@ -798,14 +1173,16 @@ static BOOL isOverColoredOrPhotoSurface(UIView *v) {
             return YES;
         }
         if (viewHasHighSatBg(cur)) return YES;
+        if (cur.bounds.size.height < winH * 0.52 && viewHasPreservedDarkBg(cur)) return YES;
 
         if (depth > 0 && cur.bounds.size.width < winW * 0.78 && cur.bounds.size.height >= 40.0 && cur.bounds.size.height < winH * 0.45) {
             CGRect vInCur = [cur convertRect:v.bounds fromView:v];
             CGFloat vArea = vInCur.size.width * vInCur.size.height;
             if (vArea > 1.0) {
                 for (UIView *sib in cur.subviews) {
-                    if (sib == v || isInsideOwnView(sib) || sib.hidden || sib.alpha < 0.2) continue;
-                    if (viewHasHighSatBg(sib) && sib.bounds.size.width >= cur.bounds.size.width * 0.75) {
+                    if (sib == v || sib == branch || isInsideOwnView(sib) || sib.hidden || sib.alpha < 0.2) continue;
+                    if ((viewHasHighSatBg(sib) || viewHasPreservedDarkBg(sib)) &&
+                        sib.bounds.size.width >= cur.bounds.size.width * 0.75) {
                         CGRect inter = CGRectIntersection(vInCur, sib.frame);
                         if (!CGRectIsNull(inter) && (inter.size.width * inter.size.height) >= vArea * 0.45) {
                             return YES;
@@ -820,8 +1197,8 @@ static BOOL isOverColoredOrPhotoSurface(UIView *v) {
                             }
                         }
                     }
-                    if ([sib.layer isKindOfClass:CAGradientLayer.class] && sib.layer.opacity > 0.15 &&
-                        objc_getAssociatedObject(sib.layer, &kOrigGradColorsKey) == nil &&
+                    if ([sib.layer isKindOfClass:CAGradientLayer.class] &&
+                        gradientLayerHasDarkOrTintedSurface((CAGradientLayer *)sib.layer) &&
                         sib.bounds.size.width >= 68.0 && sib.bounds.size.height >= 40.0) {
                         CGRect inter = CGRectIntersection(vInCur, sib.frame);
                         if (!CGRectIsNull(inter) && (inter.size.width * inter.size.height) >= vArea * 0.50) {
@@ -834,6 +1211,7 @@ static BOOL isOverColoredOrPhotoSurface(UIView *v) {
         if ([cur isKindOfClass:UICollectionViewCell.class] || [cur isKindOfClass:UITableViewCell.class]) {
             break;
         }
+        branch = cur;
         cur = cur.superview;
     }
     return NO;
@@ -924,8 +1302,8 @@ static UIColor * _Nullable mapDarkBgToLightSized(UIColor * _Nullable orig, UIVie
     if (!isColorVisible(orig, &r, &g, &b, &a)) return nil;
 
     if (view) {
-        if (isInsideBrowseCategoryCard(view) || isOverFullBleedMediaCard(view)) {
-            return nil; // Preserve dark & colorful Search category cards & full-bleed promotional media banners (e.g. Wrapped)!
+        if (isInsideBrowseCategoryCard(view) || isOverFullBleedMediaCard(view) || isInsideDarkOrColoredPromoCard(view)) {
+            return nil; // Preserve dark & colorful category cards, full-bleed media banners, and Home promo cards!
         }
         const char *cn = class_getName(view.class);
         if (cn) {
@@ -1308,6 +1686,12 @@ static NSArray * _Nullable mappedLightGradientColors(NSArray *origColors, CAGrad
     BOOL isHorizontalEdgeFade = (w > 0.0 && w <= 36.0 && h > 0.0 && h <= 56.0 &&
                                  fabs(gl.startPoint.y - gl.endPoint.y) < 0.15 &&
                                  fabs(gl.startPoint.x - gl.endPoint.x) > 0.5);
+    BOOL isInsetPromoCardGrad = (insideCell && !isHorizontalEdgeFade && !isVisibleStockTabBarGrad &&
+                                 w >= 180.0 && w < winW - 8.0 && h >= 110.0 &&
+                                 h < (win ? win.bounds.size.height : 844.0) * 0.52);
+    if (isInsetPromoCardGrad) {
+        return nil; // Preserve original tinted/dark gradient on inset promo cards (e.g. Home "Made For You" cards)
+    }
     BOOL isWideAtmosphereHeader = (!isHorizontalEdgeFade && !isVisibleStockTabBarGrad &&
                                    ((w >= winW * 0.65 && h >= 72.0) ||
                                     (isNamedHeaderGrad && !insideCell) ||
@@ -1680,15 +2064,15 @@ static void applyLightThemeToShapeLayer(CAShapeLayer *sh, UIView *owner, BOOL ov
         }
         applyLightThemeToShapeLayerAnimations(sh, owner);
     } else if (isBgShape || isPillButtonHost || sz.width > 56.0 || sz.height > 56.0) {
-        // Never recolor Browse category cards ("2026 音乐总结", "2026 年播客总结", etc.)!
-        if (isInsideBrowseCategoryCard(owner)) {
+        // Never recolor Browse category cards or controls inside dark/tinted promo cards!
+        if (isInsideBrowseCategoryCard(owner) || isInsideDarkOrColoredPromoCard(owner)) {
             restoreShapeLayer(sh);
             return;
         }
         // Encore card / pill / button CAShapeLayer background fill (e.g. Settings quick cards & short-label Encore.Button.Primary like "退出"!)
         if (sh.fillColor) {
             UIColor *base = objc_getAssociatedObject(sh, &kOrigShapeFillKey) ?: [UIColor colorWithCGColor:sh.fillColor];
-            if (!isSpotifyGreen(base) && !isHighSaturationColor(base)) {
+            if (!isSpotifyGreen(base) && !isTintedSurfaceColor(base)) {
                 UIColor *mapped = mapDarkBgToLightSized(base, owner, sz);
                 if (!mapped && isPillButtonHost && !overColored) {
                     CGFloat r = 0, g = 0, b = 0, a = 0;
@@ -2715,6 +3099,10 @@ static void applyLightThemeToEncoreIcon(UIView *v) {
 
 static void EeveeApplyThemeToSingleView(UIView *v) {
     if (!v || isInsideOwnView(v)) return;
+    if ([v isKindOfClass:UIWindow.class]) {
+        syncWindowBackground((UIWindow *)v);
+        return;
+    }
     if ([v isKindOfClass:UITabBar.class]) return;
     const char *cn = class_getName(v.class);
     if (cn && (strstr(cn, "_UITabBar") != NULL || strstr(cn, "_UILiquidLens") != NULL)) return;
@@ -2804,8 +3192,21 @@ static void EeveeApplyThemeToSingleView(UIView *v) {
         // Encore CAShapeLayer cards/buttons, and deeply nested Lottie vector icons like the mini player "+" button!)
         applyLightThemeToNestedNonViewLayers(v.layer, v, overColored, isCardOrHeaderShadow);
 
-        // 3. Protect white text/icons over colorful category cards or photo artwork
+        // 3. Protect white text/icons over colorful category cards, promo cards, or photo artwork
         if (overColored) {
+            if (!isLayerInterceptedBG(v.layer) &&
+                (isInsideDarkOrColoredPromoCard(v) || isOverFullBleedMediaCard(v) || isInsideBrowseCategoryCard(v))) {
+                UIColor *origBg = objc_getAssociatedObject(v, &kOrigBgColorKey);
+                if (origBg) {
+                    v.backgroundColor = origBg;
+                    objc_setAssociatedObject(v, &kOrigBgColorKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+                }
+                UIColor *origLBg = objc_getAssociatedObject(v.layer, &kOrigLayerBgKey);
+                if (origLBg) {
+                    v.layer.backgroundColor = origLBg.CGColor;
+                    objc_setAssociatedObject(v.layer, &kOrigLayerBgKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+                }
+            }
             restoreForegroundOnView(v);
             UIColor *origBorder = objc_getAssociatedObject(v.layer, &kOrigBorderColorKey);
             if (origBorder) {
@@ -3230,33 +3631,67 @@ static void collectAllVCs(UIViewController *vc, NSMutableArray<UIViewController 
     }
 }
 
-static void syncWindowBackground(UIWindow *w) {
-    if (!w) return;
-    // Never paint overlay/keyboard/text-effects windows (their backgroundColor is nil/transparent and would cover the entire app!).
-    if (w.windowLevel != UIWindowLevelNormal) return;
+static BOOL isNormalAppWindow(UIWindow * _Nullable w) {
+    if (!w) return NO;
+    if (w.windowLevel != UIWindowLevelNormal) return NO;
     const char *cn = class_getName(w.class);
     if (cn && (strstr(cn, "TextEffects") != NULL || strstr(cn, "Keyboard") != NULL || strstr(cn, "StatusBar") != NULL)) {
-        return;
+        return NO;
     }
+    return YES;
+}
+
+static void syncWindowBackground(UIWindow *w) {
+    if (!isNormalAppWindow(w)) return;
     BOOL prev = gThemeApplying;
     gThemeApplying = YES;
     if (EeveeIsLightThemeActive()) {
-        UIColor *cur = objc_getAssociatedObject(w, &kOrigBgColorKey) ?: w.backgroundColor;
-        UIColor *mapped = mapDarkBgToLight(cur, w);
+        id saved = objc_getAssociatedObject(w, &kOrigWindowBgColorKey);
+        UIColor *cur = (saved && saved != NSNull.null) ? (UIColor *)saved : (saved == NSNull.null ? nil : w.backgroundColor);
+        UIColor *mapped = cur ? mapDarkBgToLight(cur, w) : UIColor.whiteColor;
         if (mapped) {
-            if (!objc_getAssociatedObject(w, &kOrigBgColorKey) && cur) {
-                objc_setAssociatedObject(w, &kOrigBgColorKey, cur, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            if (!saved) {
+                objc_setAssociatedObject(w, &kOrigWindowBgColorKey, cur ?: NSNull.null, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
             }
-            w.backgroundColor = mapped;
+            if (![w.backgroundColor isEqual:mapped]) {
+                w.backgroundColor = mapped;
+            }
         }
     } else {
-        UIColor *orig = objc_getAssociatedObject(w, &kOrigBgColorKey);
-        if (orig) {
-            w.backgroundColor = orig;
-            objc_setAssociatedObject(w, &kOrigBgColorKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        id saved = objc_getAssociatedObject(w, &kOrigWindowBgColorKey);
+        if (saved) {
+            w.backgroundColor = (saved == NSNull.null) ? nil : (UIColor *)saved;
+            objc_setAssociatedObject(w, &kOrigWindowBgColorKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         }
     }
     gThemeApplying = prev;
+}
+
+static void prepareWindowBeforeDisplay(UIWindow *w) {
+    static BOOL sPreparingWindow = NO;
+    if (sPreparingWindow || !NSThread.isMainThread || gThemeApplying || !isNormalAppWindow(w)) return;
+    sPreparingWindow = YES;
+    @try {
+        // Resolve real OS style using this window / scene BEFORE the first splash frame is committed to screen.
+        BOOL nowLight = computeShouldUseLightThemeForWindow(EeveeGetAppearanceMode(), w);
+        BOOL wasLight = EeveeIsLightThemeActive();
+        if (nowLight != wasLight) {
+            atomic_store_explicit(&gIsLightTheme, nowLight ? true : false, memory_order_relaxed);
+            bumpThemeGeneration();
+        }
+        [CATransaction begin];
+        [CATransaction setDisableActions:YES];
+        syncWindowBackground(w);
+        if (w.rootViewController) {
+            syncVCInterfaceStyle(w.rootViewController);
+        }
+        if (EeveeIsLightThemeActive() || nowLight != wasLight) {
+            EeveeApplyThemeToSubtree(w);
+        }
+        [CATransaction commit];
+    } @finally {
+        sPreparingWindow = NO;
+    }
 }
 
 static void EeveeRefreshThemeAcrossAllWindows(BOOL animated) {
@@ -3561,6 +3996,100 @@ static void scheduleSiblingEncoreIconsSync(UIView *label) {
     });
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.40 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         runEncoreIconsSyncInBox(weakContainer);
+    });
+}
+
+static UIView * _Nullable enclosingPromoCardRootForResync(UIView *view) {
+    if (!view || !view.window || isInsideOwnView(view) ||
+        isInsideNowPlayingBar(view) || isInsideVisibleStockTabBar(view) || isInsideSheetContainer(view)) {
+        return nil;
+    }
+    BOOL prot = NO;
+    if (isInSkippedContext(view, &prot)) return nil;
+    CGFloat winH = view.window.bounds.size.height;
+    UIView *fallback = nil;
+    UIView *cur = view;
+    for (int depth = 0; cur && depth < 14; depth++) {
+        if ([cur isKindOfClass:UIScrollView.class] ||
+            [cur isKindOfClass:UITableView.class] ||
+            [cur isKindOfClass:UICollectionView.class] ||
+            [cur isKindOfClass:UIWindow.class]) {
+            break;
+        }
+        CGSize cs = cur.bounds.size;
+        if (cs.width >= 68.0 && cs.height >= 26.0 && cs.height < winH * 0.52) {
+            if (!fallback) fallback = cur;
+            if (cs.width >= 200.0 && cs.height >= 110.0) {
+                fallback = cur;
+            }
+        }
+        if ([cur isKindOfClass:UICollectionViewCell.class] || [cur isKindOfClass:UITableViewCell.class]) {
+            if (cs.height < winH * 0.52) {
+                return cur;
+            }
+            break;
+        }
+        cur = cur.superview;
+    }
+    return fallback;
+}
+
+static BOOL cellHasDarkOrColoredPromoSurface(UICollectionViewCell *cell) {
+    if (!cell || cell.hidden || cell.alpha < 0.2) return NO;
+    CGSize cs = cell.bounds.size;
+    if (viewHasHighSatBg(cell) || viewHasPreservedDarkBg(cell) ||
+        sampleRenderedLayerContentsIsDarkOrTinted(cell, NO)) {
+        return YES;
+    }
+    if (cell.backgroundView && subtreeHasDarkOrColoredCardBg(cell.backgroundView, cs, 0)) {
+        return YES;
+    }
+    UIView *cv = cell.contentView;
+    if (!cv) return NO;
+    if (viewHasHighSatBg(cv) || viewHasPreservedDarkBg(cv) ||
+        sampleRenderedLayerContentsIsDarkOrTinted(cv, NO)) {
+        return YES;
+    }
+    for (UIView *sub in cv.subviews) {
+        if (isInsideOwnView(sub) || sub.hidden || sub.alpha < 0.2) continue;
+        CGSize ss = sub.bounds.size;
+        if (ss.width < cs.width * 0.75 || ss.height < cs.height * 0.70) continue;
+        if (viewHasHighSatBg(sub) || viewHasPreservedDarkBg(sub) ||
+            sampleRenderedLayerContentsIsDarkOrTinted(sub, NO) ||
+            subtreeHasFullBleedPhoto(sub, cs, 0)) {
+            return YES;
+        }
+        // Check one more level down for card wrapper -> background sibling view
+        for (UIView *grand in sub.subviews) {
+            if (isInsideOwnView(grand) || grand.hidden || grand.alpha < 0.2) continue;
+            CGSize gs = grand.bounds.size;
+            if (gs.width < ss.width * 0.75 || gs.height < ss.height * 0.70) continue;
+            if (subtreeHasDarkOrColoredCardBg(grand, ss, 0) || subtreeHasFullBleedPhoto(grand, ss, 0)) {
+                return YES;
+            }
+        }
+    }
+    return NO;
+}
+
+static void schedulePromoCardSubtreeResync(UIView * _Nullable view) {
+    if (!view || !EeveeIsLightThemeActive() || !NSThread.isMainThread) return;
+    UIView *cardRoot = enclosingPromoCardRootForResync(view);
+    if (!cardRoot) return;
+    if (objc_getAssociatedObject(cardRoot, &kPendingCardResyncKey) != nil) return;
+    objc_setAssociatedObject(cardRoot, &kPendingCardResyncKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    __weak UIView *weakRoot = cardRoot;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        UIView *root = weakRoot;
+        if (!root) return;
+        objc_setAssociatedObject(root, &kPendingCardResyncKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        if (!root.window || !EeveeIsLightThemeActive() || isInsideOwnView(root)) return;
+        BOOL prot = NO;
+        if (isInSkippedContext(root, &prot)) return;
+        [CATransaction begin];
+        [CATransaction setDisableActions:YES];
+        EeveeApplyThemeToSubtree(root);
+        [CATransaction commit];
     });
 }
 
@@ -4098,6 +4627,13 @@ static void installAdaptiveThemeHooksOnce(void) {
                         }
                     }
                     if (orig) ((void (*)(id, SEL, UIImage *))orig)(selfObj, sel, img);
+                    if (EeveeIsLightThemeActive() && !gThemeApplying && NSThread.isMainThread && img && selfObj.window && !isInsideOwnView(selfObj)) {
+                        CGSize isz = selfObj.bounds.size;
+                        CGFloat winH = selfObj.window.bounds.size.height;
+                        if (isz.width >= 200.0 && isz.height >= 110.0 && isz.height < winH * 0.52) {
+                            schedulePromoCardSubtreeResync(selfObj);
+                        }
+                    }
                     if (convertedToDark) {
                         BOOL prev = gThemeApplying;
                         gThemeApplying = YES;
@@ -4277,6 +4813,7 @@ static void installAdaptiveThemeHooksOnce(void) {
                 __block IMP orig = method_getImplementation(m);
                 IMP imp = imp_implementationWithBlock(^(UIView *selfObj, UIColor *color) {
                     BOOL shouldSyncStockMiniPlayer = NO;
+                    BOOL shouldSyncPromoCard = NO;
                     if (EeveeIsLightThemeActive() && !gThemeApplying && NSThread.isMainThread && !isInsideOwnView(selfObj) && !isLayerInterceptedBG(selfObj.layer)) {
                         BOOL prot = NO;
                         if (!isInSkippedContext(selfObj, &prot)) {
@@ -4287,6 +4824,14 @@ static void installAdaptiveThemeHooksOnce(void) {
                                     color = mapped;
                                 } else {
                                     objc_setAssociatedObject(selfObj, &kOrigBgColorKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+                                    if (selfObj.window &&
+                                        (isTintedSurfaceColor(color) || isPreservedDarkSurfaceColor(color, selfObj, selfObj.bounds.size))) {
+                                        CGSize bsz = selfObj.bounds.size;
+                                        CGFloat winH = selfObj.window.bounds.size.height;
+                                        if (bsz.width >= 68.0 && bsz.height >= 26.0 && bsz.height < winH * 0.52) {
+                                            shouldSyncPromoCard = YES;
+                                        }
+                                    }
                                 }
                             } else {
                                 objc_setAssociatedObject(selfObj, &kOrigBgColorKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -4307,6 +4852,8 @@ static void installAdaptiveThemeHooksOnce(void) {
                                 EeveeApplyThemeToSubtree(card);
                             }
                         });
+                    } else if (shouldSyncPromoCard) {
+                        schedulePromoCardSubtreeResync(selfObj);
                     }
                 });
                 if (!class_addMethod(UIView.class, sel, imp, types)) orig = method_setImplementation(m, imp);
@@ -4322,6 +4869,7 @@ static void installAdaptiveThemeHooksOnce(void) {
                 __block IMP orig = method_getImplementation(m);
                 IMP imp = imp_implementationWithBlock(^(CALayer *selfObj, CGColorRef cgColor) {
                     UIColor *mappedHold = nil;
+                    UIView *promoSyncOwner = nil;
                     if (EeveeIsLightThemeActive() && !gThemeApplying && NSThread.isMainThread && !isLayerInterceptedBG(selfObj)) {
                         if (cgColor) {
                             UIView *owner = ownerViewForLayer(selfObj);
@@ -4335,6 +4883,14 @@ static void installAdaptiveThemeHooksOnce(void) {
                                         cgColor = mappedHold.CGColor;
                                     } else {
                                         objc_setAssociatedObject(selfObj, &kOrigLayerBgKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+                                        if (owner.window &&
+                                            (isTintedSurfaceColor(origU) || isPreservedDarkSurfaceColor(origU, owner, selfObj.bounds.size))) {
+                                            CGSize lsz = selfObj.bounds.size;
+                                            CGFloat winH = owner.window.bounds.size.height;
+                                            if (lsz.width >= 68.0 && lsz.height >= 26.0 && lsz.height < winH * 0.52) {
+                                                promoSyncOwner = owner;
+                                            }
+                                        }
                                     }
                                 } else {
                                     objc_setAssociatedObject(selfObj, &kOrigLayerBgKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -4345,6 +4901,9 @@ static void installAdaptiveThemeHooksOnce(void) {
                         }
                     }
                     if (orig) ((void (*)(id, SEL, CGColorRef))orig)(selfObj, sel, cgColor);
+                    if (promoSyncOwner) {
+                        schedulePromoCardSubtreeResync(promoSyncOwner);
+                    }
                 });
                 if (!class_addMethod(CALayer.class, sel, imp, types)) orig = method_setImplementation(m, imp);
             }
@@ -4435,6 +4994,27 @@ static void installAdaptiveThemeHooksOnce(void) {
                     if (tintedToRelease) {
                         CGImageRelease(tintedToRelease);
                     }
+                    // When a custom drawRect:/SwiftUI card background layer receives a new rendered backing store,
+                    // invalidate its sampled cache and schedule a lightweight subtree resync once per contents pointer.
+                    if (contents && EeveeIsLightThemeActive() && !gThemeApplying && NSThread.isMainThread) {
+                        CGSize lsz = selfObj.bounds.size;
+                        if (lsz.width >= 180.0 && lsz.height >= 96.0) {
+                            id del = selfObj.delegate;
+                            if ([del isKindOfClass:UIView.class] && (!gEncoreIconCls || ![del isKindOfClass:gEncoreIconCls])) {
+                                UIView *owner = (UIView *)del;
+                                if (owner.window && lsz.height < owner.window.bounds.size.height * 0.52 &&
+                                    !isExcludedFromCardBackingSample(owner)) {
+                                    objc_setAssociatedObject(owner, &kSampledCardBgCacheKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+                                    NSNumber *lastPtr = objc_getAssociatedObject(owner, &kLastSyncedCardContentsKey);
+                                    unsigned long long curPtr = (unsigned long long)(uintptr_t)(__bridge void *)contents;
+                                    if (!lastPtr || lastPtr.unsignedLongLongValue != curPtr) {
+                                        objc_setAssociatedObject(owner, &kLastSyncedCardContentsKey, @(curPtr), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+                                        schedulePromoCardSubtreeResync(owner);
+                                    }
+                                }
+                            }
+                        }
+                    }
                 });
                 if (!class_addMethod(CALayer.class, sel, imp, types)) orig = method_setImplementation(m, imp);
             }
@@ -4449,6 +5029,7 @@ static void installAdaptiveThemeHooksOnce(void) {
                 __block IMP orig = method_getImplementation(m);
                 IMP imp = imp_implementationWithBlock(^(CAShapeLayer *selfObj, CGColorRef cgColor) {
                     UIColor *mappedHold = nil;
+                    UIView *promoSyncOwner = nil;
                     if (EeveeIsLightThemeActive() && !gThemeApplying && NSThread.isMainThread) {
                         if (cgColor) {
                             UIView *owner = ownerViewForLayer(selfObj);
@@ -4466,7 +5047,8 @@ static void installAdaptiveThemeHooksOnce(void) {
                                         }
                                     } else if ((isBgShape || isPillButtonHost || sz.width > 56.0 || sz.height > 56.0) &&
                                                !isInsideBrowseCategoryCard(owner) &&
-                                               !isSpotifyGreen(origU) && !isHighSaturationColor(origU)) {
+                                               !isInsideDarkOrColoredPromoCard(owner) &&
+                                               !isSpotifyGreen(origU) && !isTintedSurfaceColor(origU)) {
                                         mappedHold = mapDarkBgToLightSized(origU, owner, sz);
                                         if (!mappedHold && isPillButtonHost && !isOverColoredOrPhotoSurface(owner)) {
                                             CGFloat r = 0, g = 0, b = 0, a = 0;
@@ -4480,6 +5062,11 @@ static void installAdaptiveThemeHooksOnce(void) {
                                         cgColor = mappedHold.CGColor;
                                     } else {
                                         objc_setAssociatedObject(selfObj, &kOrigShapeFillKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+                                        if (!isSmallIcon && owner.window &&
+                                            (isTintedSurfaceColor(origU) || isPreservedDarkSurfaceColor(origU, owner, sz)) &&
+                                            sz.width >= 68.0 && sz.height >= 26.0 && sz.height < owner.window.bounds.size.height * 0.52) {
+                                            promoSyncOwner = owner;
+                                        }
                                     }
                                 }
                             }
@@ -4488,6 +5075,9 @@ static void installAdaptiveThemeHooksOnce(void) {
                         }
                     }
                     if (orig) ((void (*)(id, SEL, CGColorRef))orig)(selfObj, sel, cgColor);
+                    if (promoSyncOwner) {
+                        schedulePromoCardSubtreeResync(promoSyncOwner);
+                    }
                 });
                 if (!class_addMethod(CAShapeLayer.class, sel, imp, types)) orig = method_setImplementation(m, imp);
             }
@@ -4579,6 +5169,7 @@ static void installAdaptiveThemeHooksOnce(void) {
                 const char *types = method_getTypeEncoding(m);
                 __block IMP orig = method_getImplementation(m);
                 IMP imp = imp_implementationWithBlock(^(CAGradientLayer *selfObj, NSArray *colors) {
+                    UIView *promoSyncOwner = nil;
                     if (EeveeIsLightThemeActive() && !gThemeApplying && NSThread.isMainThread && colors.count > 0) {
                         UIView *owner = ownerViewForLayer(selfObj);
                         if (owner && !isInsideOwnView(owner)) {
@@ -4593,12 +5184,25 @@ static void installAdaptiveThemeHooksOnce(void) {
                                         colors = mapped;
                                     } else {
                                         objc_setAssociatedObject(selfObj, &kOrigGradColorsKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+                                        if (owner.window) {
+                                            promoSyncOwner = owner;
+                                        }
                                     }
                                 }
+                            } else if (owner.window && !prot) {
+                                promoSyncOwner = owner;
                             }
                         }
                     }
                     if (orig) ((void (*)(id, SEL, NSArray *))orig)(selfObj, sel, colors);
+                    if (promoSyncOwner && gradientLayerHasDarkOrTintedSurface(selfObj)) {
+                        CGSize gsz = selfObj.bounds.size;
+                        if (gsz.width <= 1.0 || gsz.height <= 1.0) gsz = promoSyncOwner.bounds.size;
+                        CGFloat winH = promoSyncOwner.window.bounds.size.height;
+                        if (gsz.width >= 140.0 && gsz.height >= 80.0 && gsz.height < winH * 0.52) {
+                            schedulePromoCardSubtreeResync(promoSyncOwner);
+                        }
+                    }
                 });
                 if (!class_addMethod(CAGradientLayer.class, sel, imp, types)) orig = method_setImplementation(m, imp);
             }
@@ -4764,6 +5368,47 @@ static void installAdaptiveThemeHooksOnce(void) {
             }
         });
 
+        // 14B. UICollectionViewCell.layoutSubviews & prepareForReuse:
+        // Re-sync dark/tinted promo cards once AutoLayout settles their real bounds (prevents zero-bounds didMoveToWindow
+        // passes from leaving labels/buttons black over dark "Made For You" / promo card backgrounds).
+        swizzleVoidNoArg(UICollectionViewCell.class, @selector(layoutSubviews), ^(id selfObj) {
+            if (!EeveeIsLightThemeActive() || gThemeApplying || !NSThread.isMainThread) return;
+            UICollectionViewCell *cell = (UICollectionViewCell *)selfObj;
+            if (!cell.window || isInsideOwnView(cell) || isInsideSheetContainer(cell)) return;
+            CGSize cs = cell.bounds.size;
+            if (cs.width < 180.0 || cs.height < 96.0 || cs.height >= cell.window.bounds.size.height * 0.52) return;
+            uint64_t gen = currentThemeGeneration();
+            int rw = (int)llround(cs.width);
+            int rh = (int)llround(cs.height);
+            NSDictionary *prevKey = objc_getAssociatedObject(cell, &kCellLayoutSyncKey);
+            if (prevKey &&
+                [prevKey[@"g"] unsignedLongLongValue] == gen &&
+                [prevKey[@"w"] intValue] == rw &&
+                [prevKey[@"h"] intValue] == rh) {
+                return;
+            }
+            BOOL prot = NO;
+            if (isInSkippedContext(cell, &prot)) return;
+            objc_setAssociatedObject(cell, &kCellLayoutSyncKey, @{
+                @"g": @(gen),
+                @"w": @(rw),
+                @"h": @(rh),
+            }, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            if (cellHasDarkOrColoredPromoSurface(cell)) {
+                [CATransaction begin];
+                [CATransaction setDisableActions:YES];
+                EeveeApplyThemeToSubtree(cell);
+                [CATransaction commit];
+            }
+        });
+        swizzleVoidNoArg(UICollectionViewCell.class, @selector(prepareForReuse), ^(id selfObj) {
+            if (!NSThread.isMainThread) return;
+            UICollectionViewCell *cell = (UICollectionViewCell *)selfObj;
+            objc_setAssociatedObject(cell, &kCellLayoutSyncKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            objc_setAssociatedObject(cell, &kSampledCardBgCacheKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            objc_setAssociatedObject(cell, &kLastSyncedCardContentsKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        });
+
         // 15. UIViewController.preferredStatusBarStyle (plus dynamic subclass swizzling in syncVCInterfaceStyle)
         {
             SEL sel = @selector(preferredStatusBarStyle);
@@ -4784,7 +5429,70 @@ static void installAdaptiveThemeHooksOnce(void) {
             }
         }
 
-        // 16. Live OS Dark/Light detection & cold-launch synchronization
+        // 16. Live OS Dark/Light detection & pre-display cold-launch zero-black-frame synchronization
+        {
+            SEL sel = @selector(makeKeyAndVisible);
+            Method m = class_getInstanceMethod(UIWindow.class, sel);
+            if (m) {
+                const char *types = method_getTypeEncoding(m);
+                __block IMP orig = method_getImplementation(m);
+                IMP imp = imp_implementationWithBlock(^(UIWindow *selfObj) {
+                    prepareWindowBeforeDisplay(selfObj);
+                    if (orig) ((void (*)(id, SEL))orig)(selfObj, sel);
+                    if (EeveeIsLightThemeActive()) {
+                        prepareWindowBeforeDisplay(selfObj);
+                    }
+                });
+                if (!class_addMethod(UIWindow.class, sel, imp, types)) orig = method_setImplementation(m, imp);
+            }
+        }
+        {
+            SEL sel = @selector(setRootViewController:);
+            Method m = class_getInstanceMethod(UIWindow.class, sel);
+            if (m) {
+                const char *types = method_getTypeEncoding(m);
+                __block IMP orig = method_getImplementation(m);
+                IMP imp = imp_implementationWithBlock(^(UIWindow *selfObj, UIViewController *vc) {
+                    if (isNormalAppWindow(selfObj) && NSThread.isMainThread && !gThemeApplying) {
+                        BOOL nowLight = computeShouldUseLightThemeForWindow(EeveeGetAppearanceMode(), selfObj);
+                        if (nowLight != EeveeIsLightThemeActive()) {
+                            atomic_store_explicit(&gIsLightTheme, nowLight ? true : false, memory_order_relaxed);
+                            bumpThemeGeneration();
+                        }
+                        syncWindowBackground(selfObj);
+                        if (vc) {
+                            syncVCInterfaceStyle(vc);
+                            if (EeveeIsLightThemeActive() && vc.isViewLoaded && vc.view) {
+                                [CATransaction begin];
+                                [CATransaction setDisableActions:YES];
+                                EeveeApplyThemeToSubtree(vc.view);
+                                [CATransaction commit];
+                            }
+                        }
+                    }
+                    if (orig) ((void (*)(id, SEL, UIViewController *))orig)(selfObj, sel, vc);
+                    if (isNormalAppWindow(selfObj) && EeveeIsLightThemeActive() && NSThread.isMainThread && !gThemeApplying) {
+                        prepareWindowBeforeDisplay(selfObj);
+                    }
+                });
+                if (!class_addMethod(UIWindow.class, sel, imp, types)) orig = method_setImplementation(m, imp);
+            }
+        }
+        {
+            SEL sel = @selector(setHidden:);
+            Method m = class_getInstanceMethod(UIWindow.class, sel);
+            if (m) {
+                const char *types = method_getTypeEncoding(m);
+                __block IMP orig = method_getImplementation(m);
+                IMP imp = imp_implementationWithBlock(^(UIWindow *selfObj, BOOL hidden) {
+                    if (!hidden) {
+                        prepareWindowBeforeDisplay(selfObj);
+                    }
+                    if (orig) ((void (*)(id, SEL, BOOL))orig)(selfObj, sel, hidden);
+                });
+                if (!class_addMethod(UIWindow.class, sel, imp, types)) orig = method_setImplementation(m, imp);
+            }
+        }
         {
             SEL sel = @selector(traitCollectionDidChange:);
             Method m = class_getInstanceMethod(UIWindow.class, sel);
