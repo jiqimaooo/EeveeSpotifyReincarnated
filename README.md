@@ -4,6 +4,7 @@
 
 <p align="center">
   <a href="https://github.com/jiqimaooo/EeveeSpotifyReincarnated/releases/latest"><img src="https://img.shields.io/github/v/release/jiqimaooo/EeveeSpotifyReincarnated?label=Latest%20Release&color=1ED760&style=flat-square" alt="Latest Release" /></a>
+  <a href="https://github.com/jiqimaooo/eevee-spotify-hotreload"><img src="https://img.shields.io/badge/Hot--Reload-Dev%20Test%20Channel-orange?style=flat-square" alt="Hot-Reload Dev Builds" /></a>
   <a href="https://github.com/SideloadLabs/EeveeSpotifyReincarnated/pull/332"><img src="https://img.shields.io/badge/Upstream%20PR-%23332%20(7.6.0)-blue?style=flat-square" alt="Upstream PR #332" /></a>
   <a href="https://github.com/SideloadLabs/EeveeSpotifyReincarnated"><img src="https://img.shields.io/badge/Fork%20of-SideloadLabs%2FEeveeSpotifyReincarnated-black?style=flat-square" alt="Upstream Repo" /></a>
 </p>
@@ -44,8 +45,11 @@
 
 ### 📦 下载与使用
 
-- 前往本仓库的 [**Latest Release**](https://github.com/jiqimaooo/EeveeSpotifyReincarnated/releases/latest) 页面即可直接免鉴权下载最新 rootless `.deb` 插件包，配合 LiveContainer / SideStore / 越狱环境注入使用。
-- **合规声明**：本仓库及 Release **仅公开开源插件 `.deb`**，绝不分发包含闭源 Spotify 二进制的 `.ipa` 文件。
+- **稳定正式版**：前往本仓库的 [**Latest Release**](https://github.com/jiqimaooo/EeveeSpotifyReincarnated/releases/latest) 页面免鉴权下载最新 rootless `.deb` 插件包，配合 LiveContainer / SideStore / 越狱环境注入使用。
+- **⚡ 抢先测试与热更新通道（更新最快）**：如果你想第一时间体验最新 UI 适配与 Bug 修复，或愿意一起帮忙真机测试，欢迎前往配套测试仓库 [**jiqimaooo/eevee-spotify-hotreload**](https://github.com/jiqimaooo/eevee-spotify-hotreload)！
+  - 所有新修复会**第一时间推送至测试通道**（比正式 Release 更新快得多），经真机充分验证稳定后才会合入本仓库发正式版；
+  - 搭配 **LiveContainer 模块文件夹 + iOS 快捷指令**，无需反复重打包/重签名 IPA，手机点一下即可 2 秒热更新 `EeveeSpotify.dylib`（详细配置教程与快捷指令步骤见测试仓库 README）。
+- **合规声明**：本仓库及测试仓库 **仅公开开源插件产物**（`.deb` / `.dylib`），绝不分发包含闭源 Spotify 二进制的 `.ipa` 文件。
 
 ### 🙏 致谢
 
@@ -102,7 +106,8 @@
 
 ### 📦 Downloads
 
-- Grab the latest public rootless `.deb` directly from [**Latest Release**](https://github.com/jiqimaooo/EeveeSpotifyReincarnated/releases/latest) (compatible with LiveContainer, SideStore, and jailbreak setups).
+- **Stable Releases**: Grab the latest public rootless `.deb` directly from [**Latest Release**](https://github.com/jiqimaooo/EeveeSpotifyReincarnated/releases/latest) (compatible with LiveContainer, SideStore, and jailbreak setups).
+- **⚡ Dev Hot-Reload Channel (Fastest Updates)**: Want to try the latest fixes early or help test on-device before a formal release? Head over to [**jiqimaooo/eevee-spotify-hotreload**](https://github.com/jiqimaooo/eevee-spotify-hotreload) — new builds land there immediately and support **zero-reinstall 2-second `.dylib` hot-reloading** via LiveContainer + iOS Shortcuts (full setup guide included in its README).
 
 ### 🙏 Acknowledgements
 
