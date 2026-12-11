@@ -429,8 +429,11 @@ private func checkViewDidLoadTraitSafetyAndBidirectionalLaunchWiring() {
             "AdaptiveTheme must guard syncVCInterfaceStyle against synchronous traitCollectionDidChange re-entrancy during UIViewController.viewDidLoad")
     if let start = adaptive.range(of: "// 13B. UIViewController.viewDidLoad"),
        let end = adaptive.range(of: "// 16. Live OS Dark/Light detection") {
-        let block = String(adaptive[start.lowerBound..<end.lowerBound])
-        require(!block.contains("syncVCInterfaceStyle(") && !block.contains("overrideUserInterfaceStyle"),
+        let codeOnly = adaptive[start.lowerBound..<end.lowerBound]
+            .split(separator: "\n", omittingEmptySubsequences: false)
+            .filter { !$0.trimmingCharacters(in: .whitespaces).hasPrefix("//") }
+            .joined(separator: "\n")
+        require(!codeOnly.contains("syncVCInterfaceStyle(") && !codeOnly.contains("overrideUserInterfaceStyle"),
                 "UIViewController.viewDidLoad swizzle must never call syncVCInterfaceStyle or mutate overrideUserInterfaceStyle before subclass viewDidLoad finishes adding subviews")
     } else {
         require(false, "Expected 13B. UIViewController.viewDidLoad and 16. Live OS Dark/Light detection sections in AdaptiveTheme.m")
