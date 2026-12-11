@@ -308,7 +308,7 @@ private func dumpClassesOnce() {
 
 func activateEeveeProbes() {
     let netOn = traceNet
-    let notifOn = true
+    let notifOn = traceNotif || traceSB || probeEnabled("EEVEE_TRACE_NOTIF")
     NSLog("[PROBE] activating: net=%@ notif=%@ ads=%@ sb=%@",
           netOn ? "on" : "off",
           notifOn ? "on" : "off",
