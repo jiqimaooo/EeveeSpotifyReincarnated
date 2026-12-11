@@ -16,9 +16,9 @@
 >
 > 本项目派生自开源项目 [**SideloadLabs/EeveeSpotifyReincarnated**](https://github.com/SideloadLabs/EeveeSpotifyReincarnated)（承袭 `whoeevee/EeveeSpotify` → `Meeep1/EeveeSpotifyRevivedPublic` → `SideloadLabs/EeveeSpotifyReincarnated` 的社区开源脉络），并严格遵循原项目的 [**GNU GPLv3**](LICENSE) 协议继续开源分发。
 >
-> 本仓库由 [@jiqimaooo](https://github.com/jiqimaooo) **作为独立增强分支长期维护与演进**（**并非上游官方版本**），重点深耕 **自适应深浅色主题**、**iOS 26+ 液态玻璃（Liquid Glass）视觉与交互体验**、**性能调优** 及 **沉浸式自定义歌词页** 等增强特性；后续会按需同步上游底层 Spotify 适配，并视情况选择性回馈部分 PR。
+> 本仓库由 [@jiqimaooo](https://github.com/jiqimaooo) **作为独立增强分支持续维护**（**并非上游官方版本**），重点围绕 **自适应深浅色主题**、**iOS 26+ 液态玻璃（Liquid Glass）视觉与交互体验**、**性能调优** 及 **自定义歌词页** 等方向迭代，并按需同步上游底层 Spotify 适配。
 >
-> This repository is an **independently maintained enhanced fork** of [**SideloadLabs/EeveeSpotifyReincarnated**](https://github.com/SideloadLabs/EeveeSpotifyReincarnated) (originally descended from `whoeevee/EeveeSpotify` and `Meeep1/EeveeSpotifyRevivedPublic`), maintained by [@jiqimaooo](https://github.com/jiqimaooo) under the original [**GNU General Public License v3.0**](LICENSE). It includes independent modifications and UI/UX enhancements and is **not an official upstream release**. Upstream compatibility updates are merged as needed, with selected improvements contributed back upstream when appropriate.
+> This repository is an **independently maintained enhanced fork** of [**SideloadLabs/EeveeSpotifyReincarnated**](https://github.com/SideloadLabs/EeveeSpotifyReincarnated) (originally descended from `whoeevee/EeveeSpotify` and `Meeep1/EeveeSpotifyRevivedPublic`), maintained by [@jiqimaooo](https://github.com/jiqimaooo) under the original [**GNU General Public License v3.0**](LICENSE). It includes independent UI/UX modifications and is **not an official upstream release**; upstream compatibility updates are merged as needed.
 
 ---
 
@@ -141,7 +141,8 @@ Custom lyrics providers supported: **SpicyLyrics** (word-by-word karaoke), **LRC
 - **致谢全部上游维护者与贡献者 / Credits**：
   [jaydenjcpy](https://github.com/jaydenjcpy)、[Ryuk (@faroukbmiled)](https://github.com/faroukbmiled)、[Mod4](https://github.com/M0d-4)、[estrogencat](https://github.com/estrogencat)、[Skye (@Meeep1)](https://github.com/Meeep1)、[whoeevee](https://github.com/whoeevee)、[Spikerko](https://github.com/Spikerko)、[Glonq](https://github.com/Glongq) 以及所有参与代码与翻译贡献的社区成员（详见 [contributors.json](contributors.json)）。
 - **与上游的关系 / Relationship with Upstream**：
-  本 Fork 早期部分主题与液态玻璃增强已回馈至上游（参考历史 [PR #332](https://github.com/SideloadLabs/EeveeSpotifyReincarnated/pull/332)）。后续本仓库将持续独立迭代新功能与界面打磨，按需吸收上游底层兼容性更新，并在合适时选择性向上游回馈改进。
+  早期的浅色模式与部分液态玻璃改动已提交至上游（[#332](https://github.com/SideloadLabs/EeveeSpotifyReincarnated/pull/332)）；自 `v8.0.0` 起的新特性与细节打磨主要在本仓库独立维护，同时按需跟进上游兼容性更新。
+  *(Earlier Light Mode and Liquid Glass changes were submitted upstream in [#332](https://github.com/SideloadLabs/EeveeSpotifyReincarnated/pull/332); starting from `v8.0.0`, new features are primarily maintained in this fork while syncing upstream compatibility updates as needed.)*
 
 <details>
 <summary>📜 查看上游原始项目背景历史 / Original Upstream Project History</summary>
