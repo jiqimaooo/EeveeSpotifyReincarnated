@@ -1,5 +1,3 @@
-![Banner](Images/banner.png?)
-
 # EeveeSpotifyReincarnated — Enhanced Fork (@jiqimaooo)
 
 <p align="center">
