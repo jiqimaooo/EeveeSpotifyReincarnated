@@ -13,7 +13,7 @@ BRANCH_NAME ?= $(shell git rev-parse --abbrev-ref HEAD 2>/dev/null)
 BRANCH_NAME_FINAL := $(if $(BRANCH_NAME),$(BRANCH_NAME),Master)
 
 EEVEE_VERSION ?= $(shell grep -E '^Version:' control 2>/dev/null | head -1 | awk '{print $$2}')
-EEVEE_VERSION_FINAL := $(if $(EEVEE_VERSION),$(EEVEE_VERSION),7.5.1)
+EEVEE_VERSION_FINAL := $(if $(EEVEE_VERSION),$(EEVEE_VERSION),8.0.0)
 
 EEVEE_BUILD ?= $(shell git rev-parse --short HEAD 2>/dev/null)
 EEVEE_BUILD_FINAL := $(if $(EEVEE_BUILD),$(EEVEE_BUILD),1)

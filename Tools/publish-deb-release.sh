@@ -15,7 +15,7 @@ fi
 
 DEB_NAME="$(basename "$DEB_PATH")"
 EEVEE_VERSION="${BUILD_VERSION:-$(grep -E '^Version:' control 2>/dev/null | head -1 | awk '{print $2}' || true)}"
-EEVEE_VERSION="${EEVEE_VERSION:-7.5.1}"
+EEVEE_VERSION="${EEVEE_VERSION:-8.0.0}"
 
 TAG="${RELEASE_TAG:-v${EEVEE_VERSION}}"
 PREV_TAG="${PREV_RELEASE_TAG:-}"

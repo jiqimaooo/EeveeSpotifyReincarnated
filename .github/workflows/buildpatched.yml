@@ -27,7 +27,7 @@ on:
         required: false
         type: boolean
       build_version:
-        description: "可选：自定义版本号（留空自动递增生成 7.5.1.1 -> 7.5.1.2 ...）"
+        description: "可选：自定义版本号（留空自动递增生成 8.0.0 -> 8.0.1 -> 8.0.2 ...）"
         default: ""
         required: false
         type: string

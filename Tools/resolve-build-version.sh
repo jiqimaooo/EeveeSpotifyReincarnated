@@ -1,25 +1,32 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# 解析本次打包的唯一递增版本号（默认基于 control 基础版本自动生成四段号，如 7.5.1.1 -> 7.5.1.2）。
+# 解析本次打包的唯一三段语义化版本号（SemVer: major.minor.patch，如 8.0.0 -> 8.0.1 -> 8.0.2）。
+# - 当 control 指定的 major.minor 系列尚未发布过 tag 时，首版直接产出 major.minor.patch（例如 8.0.0）；
+# - 当该 major.minor 系列已有已发布 tag 时，自动递增第三段修订号（例如 8.0.0 -> 8.0.1 -> 8.0.2）；
+# - 升级次版本或主版本时，只需修改 control（例如改为 8.1.0）或在 CI 中填写 CUSTOM_VERSION。
 #
 # 可选环境变量：
-#   CUSTOM_VERSION      用户手动指定的版本号（允许带或不带前缀 v，例如 7.5.1.5 或 v7.5.1.5）
+#   CUSTOM_VERSION      用户手动指定的版本号（允许带或不带前缀 v，例如 8.1.0 或 v8.1.0）
 #   GITHUB_REPOSITORY   仓库名（owner/repo）；提供且 GH_TOKEN 可用时会同时检查远端 Releases
 #   GH_TOKEN            GitHub Token（用于查询已有 Releases/Tags）
 #   GITHUB_OUTPUT       如在 GitHub Actions 中运行，自动写入 version / tag / base_version / build_number / prev_tag
 #   GITHUB_ENV          如在 GitHub Actions 中运行，自动写入 BUILD_VERSION / RELEASE_TAG / BUILD_NUMBER / PREV_RELEASE_TAG
 
 BASE_VERSION="$(grep -E '^Version:' control 2>/dev/null | head -1 | awk '{print $2}' || true)"
-BASE_VERSION="${BASE_VERSION:-7.5.1}"
-# 仅保留前三段作为基础版本（防止 control 已被临时写成四段号时无限拼接）
-BASE_PREFIX="$(python3 - "$BASE_VERSION" <<'PY'
+BASE_VERSION="${BASE_VERSION:-8.0.0}"
+
+read -r MAJOR MINOR BASE_PATCH BASE_PREFIX < <(python3 - "$BASE_VERSION" <<'PY'
 import re, sys
 v = sys.argv[1].strip().lstrip("vV")
-m = re.match(r"^(\d+(?:\.\d+){0,2})", v)
-print(m.group(1) if m else "7.5.1")
+m = re.match(r"^(\d+)\.(\d+)(?:\.(\d+))?", v)
+if not m:
+    print("8 0 0 8.0")
+else:
+    maj, min_, pat = int(m.group(1)), int(m.group(2)), int(m.group(3) or 0)
+    print(f"{maj} {min_} {pat} {maj}.{min_}")
 PY
-)"
+)
 
 BUILD_NUMBER="$(git rev-parse --short HEAD 2>/dev/null || echo "1")"
 
@@ -39,11 +46,15 @@ fi
 
 read -r RESOLVED_VERSION RESOLVED_TAG PREV_TAG < <(
   CUSTOM_VERSION="${CUSTOM_VERSION:-}" \
-  BASE_PREFIX="$BASE_PREFIX" \
+  MAJOR="$MAJOR" \
+  MINOR="$MINOR" \
+  BASE_PATCH="$BASE_PATCH" \
   python3 - "$TAGS_FILE" <<'PY'
 import os, pathlib, re, sys
 
-base = os.environ["BASE_PREFIX"]
+maj = int(os.environ["MAJOR"])
+min_ = int(os.environ["MINOR"])
+base_patch = int(os.environ["BASE_PATCH"])
 custom = os.environ.get("CUSTOM_VERSION", "").strip()
 tags = [
     line.strip()
@@ -51,21 +62,24 @@ tags = [
     if line.strip()
 ]
 
-pat = re.compile(rf"^v?{re.escape(base)}\.(\d+)$")
-matched = []
+# 匹配当前 major.minor 系列的三段版本（如 v8.0.0、v8.0.1）
+series_pat = re.compile(rf"^v?{maj}\.{min_}\.(\d+)$")
+series_matched = []
 for t in set(tags):
-    m = pat.match(t)
+    m = series_pat.match(t)
     if m:
-        matched.append((int(m.group(1)), t))
-matched.sort(key=lambda x: x[0])
+        series_matched.append((int(m.group(1)), t))
+series_matched.sort(key=lambda x: x[0])
 
-prev_tag = matched[-1][1] if matched else ""
-if not prev_tag:
-    # 兜底检查历史首版 tag（如 v7.5.1-adaptive）
-    for candidate in (f"v{base}-adaptive", f"v{base}"):
-        if candidate in tags:
-            prev_tag = candidate
-            break
+# 同时收集所有历史纯数字多段版本 tag（兼容旧四段号 v7.5.1.7 与三段号 v8.0.0），用于跨大版本时定位 PREV_TAG
+all_ver_pat = re.compile(r"^v?(\d+(?:\.\d+){1,3})$")
+all_matched = []
+for t in set(tags):
+    m = all_ver_pat.match(t)
+    if m:
+        nums = tuple(int(x) for x in m.group(1).split("."))
+        all_matched.append((nums, t))
+all_matched.sort(key=lambda x: x[0])
 
 if custom:
     clean_ver = custom.lstrip("vV")
@@ -73,9 +87,16 @@ if custom:
         raise SystemExit(f"Invalid build_version: {custom!r}")
     tag = custom if custom.startswith(("v", "V")) else f"v{clean_ver}"
     version = clean_ver
+    prev_candidates = [t for _, t in all_matched if t.lstrip("vV") != clean_ver]
+    prev_tag = prev_candidates[-1] if prev_candidates else ""
 else:
-    next_n = (matched[-1][0] + 1) if matched else 1
-    version = f"{base}.{next_n}"
+    if series_matched:
+        next_patch = max(series_matched[-1][0] + 1, base_patch)
+        prev_tag = series_matched[-1][1]
+    else:
+        next_patch = base_patch
+        prev_tag = all_matched[-1][1] if all_matched else ""
+    version = f"{maj}.{min_}.{next_patch}"
     tag = f"v{version}"
 
 print(version, tag, prev_tag if prev_tag else "-")
