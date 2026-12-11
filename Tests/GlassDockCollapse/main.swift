@@ -422,6 +422,24 @@ private func checkInvertPageHostWiring() {
             "Temporary on-device diagnostic probe must never ship")
 }
 
+private func checkViewDidLoadTraitSafetyAndBidirectionalLaunchWiring() {
+    let adaptive = readSource("Sources/EeveeSpotifyC/AdaptiveTheme.m")
+    require(adaptive.contains("static NSInteger gInViewDidLoadDepth = 0;")
+            && adaptive.contains("if (!vc || gInViewDidLoadDepth > 0) return;"),
+            "AdaptiveTheme must guard syncVCInterfaceStyle against synchronous traitCollectionDidChange re-entrancy during UIViewController.viewDidLoad")
+    if let start = adaptive.range(of: "// 13B. UIViewController.viewDidLoad"),
+       let end = adaptive.range(of: "// 16. Live OS Dark/Light detection") {
+        let block = String(adaptive[start.lowerBound..<end.lowerBound])
+        require(!block.contains("syncVCInterfaceStyle(") && !block.contains("overrideUserInterfaceStyle"),
+                "UIViewController.viewDidLoad swizzle must never call syncVCInterfaceStyle or mutate overrideUserInterfaceStyle before subclass viewDidLoad finishes adding subviews")
+    } else {
+        require(false, "Expected 13B. UIViewController.viewDidLoad and 16. Live OS Dark/Light detection sections in AdaptiveTheme.m")
+    }
+    require(adaptive.contains("if (EeveeIsLightThemeActive() || flipped)")
+            && adaptive.contains("if (nowLight || flipped || (!nowLight && atomic_load_explicit(&gHasEverAppliedLightTheme, memory_order_relaxed)))"),
+            "AdaptiveTheme cold-launch scene/launch handlers must bidirectionally reconcile Light->Dark and Dark->Light transitions")
+}
+
 checkWidthSyncWiring()
 checkDockCollapseWiring()
 checkClearGlassDockWiring()
@@ -433,4 +451,5 @@ checkColdLaunchZeroFlashWiring()
 checkScrollAndTabSwitchPerfWiring()
 checkSideDrawerHorizontalStabilityWiring()
 checkInvertPageHostWiring()
+checkViewDidLoadTraitSafetyAndBidirectionalLaunchWiring()
 print("Glass dock collapse, width sync, clear glass dock, progress bar, banner height, mini player icons, unified glass sheets, cold-launch zero-flash, adaptive theme, scroll/tab perf, and side-drawer stability regression tests passed")

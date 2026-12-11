@@ -17,6 +17,7 @@ static atomic_bool gLiquidGlassTabBarActive = false;
 static atomic_bool gLiquidGlassNowPlayingBarActive = false;
 static atomic_uint_fast64_t gThemeGeneration = 1;
 static BOOL gThemeApplying = NO;
+static NSInteger gInViewDidLoadDepth = 0;
 
 static Class gEncoreIconCls = Nil;
 static BOOL gEncoreIconHooked = NO;
@@ -4641,7 +4642,7 @@ static void ensureStatusBarStyleHookedForClass(Class cls) {
 }
 
 static void syncVCInterfaceStyle(UIViewController *vc) {
-    if (!vc) return;
+    if (!vc || gInViewDidLoadDepth > 0) return;
     BOOL lightActive = EeveeIsLightThemeActive();
     if (!lightActive && !atomic_load_explicit(&gHasEverAppliedLightTheme, memory_order_relaxed)) {
         if (@available(iOS 13.0, *)) {
@@ -4790,7 +4791,7 @@ static void prepareWindowBeforeDisplay(UIWindow *w) {
         [CATransaction begin];
         [CATransaction setDisableActions:YES];
         syncWindowBackground(w);
-        if (w.rootViewController) {
+        if (w.rootViewController && w.rootViewController.isViewLoaded) {
             syncVCInterfaceStyle(w.rootViewController);
         }
         if (EeveeIsLightThemeActive() || nowLight != wasLight) {
@@ -7008,29 +7009,47 @@ static void installAdaptiveThemeHooksOnce(void) {
             }
         }
 
-        // 13B. UIViewController.viewDidLoad (pre-whiten root splash/page background before first frame commits)
-        swizzleVoidNoArg(UIViewController.class, @selector(viewDidLoad), ^(id selfObj) {
-            if (!EeveeIsLightThemeActive() || gThemeApplying || !NSThread.isMainThread) return;
-            UIViewController *vc = (UIViewController *)selfObj;
-            if (!vc.isViewLoaded || !vc.view || isInsideOwnView(vc.view)) return;
-            if (isNativeAdaptiveSettingsVC(vc) || isProtectedDarkVC(vc)) return;
-            syncVCInterfaceStyle(vc);
-            UIView *rv = vc.view;
-            if (rv.backgroundColor && !isLayerInterceptedBG(rv.layer)) {
-                BOOL prev = gThemeApplying;
-                gThemeApplying = YES;
-                UIColor *mapped = mapDarkBgToLight(rv.backgroundColor, rv);
-                if (mapped) {
-                    if (!objc_getAssociatedObject(rv, &kOrigBgColorKey)) {
-                        objc_setAssociatedObject(rv, &kOrigBgColorKey, rv.backgroundColor, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        // 13B. UIViewController.viewDidLoad (pre-whiten root splash/page background before first frame commits).
+        // Never mutate vc.overrideUserInterfaceStyle inside viewDidLoad: subclasses invoke [super viewDidLoad]
+        // before adding subviews, and synchronous _traitCollectionDidChange: callbacks (e.g. Spotify's side drawer)
+        // can activate AutoLayout constraints on unparented subviews and abort with NSGenericException.
+        {
+            SEL sel = @selector(viewDidLoad);
+            Method m = class_getInstanceMethod(UIViewController.class, sel);
+            if (m) {
+                const char *types = method_getTypeEncoding(m);
+                __block IMP orig = method_getImplementation(m);
+                IMP imp = imp_implementationWithBlock(^(UIViewController *selfObj) {
+                    BOOL onMain = NSThread.isMainThread;
+                    if (onMain) gInViewDidLoadDepth++;
+                    @try {
+                        if (orig) ((void (*)(id, SEL))orig)(selfObj, sel);
+                        if (!onMain || !EeveeIsLightThemeActive() || gThemeApplying) return;
+                        UIViewController *vc = selfObj;
+                        if (!vc.isViewLoaded || !vc.view || isInsideOwnView(vc.view)) return;
+                        if (isNativeAdaptiveSettingsVC(vc) || isProtectedDarkVC(vc)) return;
+                        UIView *rv = vc.view;
+                        if (rv.backgroundColor && !isLayerInterceptedBG(rv.layer)) {
+                            BOOL prev = gThemeApplying;
+                            gThemeApplying = YES;
+                            UIColor *mapped = mapDarkBgToLight(rv.backgroundColor, rv);
+                            if (mapped) {
+                                if (!objc_getAssociatedObject(rv, &kOrigBgColorKey)) {
+                                    objc_setAssociatedObject(rv, &kOrigBgColorKey, rv.backgroundColor, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+                                }
+                                rv.backgroundColor = mapped;
+                            }
+                            gThemeApplying = prev;
+                        }
+                    } @finally {
+                        if (onMain && gInViewDidLoadDepth > 0) gInViewDidLoadDepth--;
                     }
-                    rv.backgroundColor = mapped;
-                }
-                gThemeApplying = prev;
+                });
+                if (!class_addMethod(UIViewController.class, sel, imp, types)) orig = method_setImplementation(m, imp);
             }
-        });
+        }
 
-        // 16. Live OS Dark/Light detection & pre-display cold-launch zero-black-frame synchronization
+        // 16. Live OS Dark/Light detection & bidirectional pre-display cold-launch synchronization
         {
             SEL sel = @selector(initWithFrame:);
             Method m = class_getInstanceMethod(UIWindow.class, sel);
@@ -7039,8 +7058,18 @@ static void installAdaptiveThemeHooksOnce(void) {
                 __block IMP orig = method_getImplementation(m);
                 IMP imp = imp_implementationWithBlock(^UIWindow *(UIWindow *selfObj, CGRect frame) {
                     UIWindow *w = orig ? ((UIWindow *(*)(id, SEL, CGRect))orig)(selfObj, sel, frame) : selfObj;
-                    if (w && EeveeIsLightThemeActive() && NSThread.isMainThread && !gThemeApplying && isNormalAppWindow(w)) {
-                        syncWindowBackground(w);
+                    if (w && NSThread.isMainThread && !gThemeApplying && isNormalAppWindow(w)) {
+                        BOOL wasLight = EeveeIsLightThemeActive();
+                        BOOL nowLight = computeShouldUseLightThemeForWindow(EeveeGetAppearanceMode(), w);
+                        BOOL flipped = (nowLight != wasLight);
+                        if (flipped) {
+                            atomic_store_explicit(&gIsLightTheme, nowLight ? true : false, memory_order_relaxed);
+                            bumpThemeGeneration();
+                        }
+                        if (nowLight) markLightThemeApplied();
+                        if (nowLight || flipped) {
+                            syncWindowBackground(w);
+                        }
                     }
                     return w;
                 });
@@ -7056,13 +7085,15 @@ static void installAdaptiveThemeHooksOnce(void) {
                 IMP imp = imp_implementationWithBlock(^UIWindow *(UIWindow *selfObj, UIWindowScene *windowScene) {
                     UIWindow *w = orig ? ((UIWindow *(*)(id, SEL, UIWindowScene *))orig)(selfObj, sel, windowScene) : selfObj;
                     if (w && NSThread.isMainThread && !gThemeApplying && isNormalAppWindow(w)) {
+                        BOOL wasLight = EeveeIsLightThemeActive();
                         BOOL nowLight = computeShouldUseLightThemeForWindow(EeveeGetAppearanceMode(), w);
-                        if (nowLight != EeveeIsLightThemeActive()) {
+                        BOOL flipped = (nowLight != wasLight);
+                        if (flipped) {
                             atomic_store_explicit(&gIsLightTheme, nowLight ? true : false, memory_order_relaxed);
                             bumpThemeGeneration();
                         }
-                        if (EeveeIsLightThemeActive()) {
-                            markLightThemeApplied();
+                        if (nowLight) markLightThemeApplied();
+                        if (nowLight || flipped) {
                             syncWindowBackground(w);
                         }
                     }
@@ -7080,7 +7111,7 @@ static void installAdaptiveThemeHooksOnce(void) {
                 IMP imp = imp_implementationWithBlock(^(UIWindow *selfObj) {
                     prepareWindowBeforeDisplay(selfObj);
                     if (orig) ((void (*)(id, SEL))orig)(selfObj, sel);
-                    if (EeveeIsLightThemeActive()) {
+                    if (EeveeIsLightThemeActive() || atomic_load_explicit(&gHasEverAppliedLightTheme, memory_order_relaxed)) {
                         prepareWindowBeforeDisplay(selfObj);
                     }
                 });
@@ -7094,17 +7125,22 @@ static void installAdaptiveThemeHooksOnce(void) {
                 const char *types = method_getTypeEncoding(m);
                 __block IMP orig = method_getImplementation(m);
                 IMP imp = imp_implementationWithBlock(^(UIWindow *selfObj, UIViewController *vc) {
+                    BOOL flipped = NO;
                     if (isNormalAppWindow(selfObj) && NSThread.isMainThread && !gThemeApplying) {
+                        BOOL wasLight = EeveeIsLightThemeActive();
                         BOOL nowLight = computeShouldUseLightThemeForWindow(EeveeGetAppearanceMode(), selfObj);
-                        if (nowLight != EeveeIsLightThemeActive()) {
+                        flipped = (nowLight != wasLight);
+                        if (flipped) {
                             atomic_store_explicit(&gIsLightTheme, nowLight ? true : false, memory_order_relaxed);
                             bumpThemeGeneration();
                         }
                         if (nowLight) markLightThemeApplied();
-                        syncWindowBackground(selfObj);
-                        if (vc) {
+                        if (nowLight || flipped) {
+                            syncWindowBackground(selfObj);
+                        }
+                        if (vc && vc.isViewLoaded && vc.view) {
                             syncVCInterfaceStyle(vc);
-                            if (EeveeIsLightThemeActive() && vc.isViewLoaded && vc.view) {
+                            if (EeveeIsLightThemeActive() || flipped) {
                                 [CATransaction begin];
                                 [CATransaction setDisableActions:YES];
                                 EeveeApplyThemeToSubtree(vc.view);
@@ -7113,7 +7149,8 @@ static void installAdaptiveThemeHooksOnce(void) {
                         }
                     }
                     if (orig) ((void (*)(id, SEL, UIViewController *))orig)(selfObj, sel, vc);
-                    if (isNormalAppWindow(selfObj) && EeveeIsLightThemeActive() && NSThread.isMainThread && !gThemeApplying) {
+                    if (isNormalAppWindow(selfObj) && NSThread.isMainThread && !gThemeApplying &&
+                        (EeveeIsLightThemeActive() || flipped)) {
                         prepareWindowBeforeDisplay(selfObj);
                     }
                 });
@@ -7131,7 +7168,7 @@ static void installAdaptiveThemeHooksOnce(void) {
                         prepareWindowBeforeDisplay(selfObj);
                     }
                     if (orig) ((void (*)(id, SEL, BOOL))orig)(selfObj, sel, hidden);
-                    if (!hidden && EeveeIsLightThemeActive()) {
+                    if (!hidden && (EeveeIsLightThemeActive() || atomic_load_explicit(&gHasEverAppliedLightTheme, memory_order_relaxed))) {
                         prepareWindowBeforeDisplay(selfObj);
                     }
                 });
@@ -7165,18 +7202,20 @@ static void installAdaptiveThemeHooksOnce(void) {
                 if ([scene isKindOfClass:UIWindowScene.class]) {
                     UIWindowScene *ws = (UIWindowScene *)scene;
                     UIUserInterfaceStyle st = ws.traitCollection.userInterfaceStyle;
+                    BOOL flipped = NO;
                     if (st == UIUserInterfaceStyleLight || st == UIUserInterfaceStyleDark) {
                         persistObservedSystemStyle(st);
                         if (EeveeGetAppearanceMode() == 0) {
                             BOOL nowLight = (st == UIUserInterfaceStyleLight);
                             if (nowLight != EeveeIsLightThemeActive()) {
+                                flipped = YES;
                                 atomic_store_explicit(&gIsLightTheme, nowLight ? true : false, memory_order_relaxed);
                                 bumpThemeGeneration();
                             }
                         }
                     }
-                    if (EeveeIsLightThemeActive()) {
-                        markLightThemeApplied();
+                    if (EeveeIsLightThemeActive() || flipped) {
+                        if (EeveeIsLightThemeActive()) markLightThemeApplied();
                         for (UIWindow *w in ws.windows) {
                             prepareWindowBeforeDisplay(w);
                         }
@@ -7190,10 +7229,12 @@ static void installAdaptiveThemeHooksOnce(void) {
                                                          queue:NSOperationQueue.mainQueue
                                                     usingBlock:^(NSNotification *note) {
             (void)note;
+            BOOL wasLight = EeveeIsLightThemeActive();
             BOOL nowLight = computeShouldUseLightTheme(EeveeGetAppearanceMode());
+            BOOL flipped = (nowLight != wasLight);
             atomic_store_explicit(&gIsLightTheme, nowLight ? true : false, memory_order_relaxed);
-            if (nowLight) {
-                markLightThemeApplied();
+            if (nowLight || flipped || (!nowLight && atomic_load_explicit(&gHasEverAppliedLightTheme, memory_order_relaxed))) {
+                if (nowLight) markLightThemeApplied();
                 bumpThemeGeneration();
                 EeveeRefreshThemeAcrossAllWindows(NO);
             }
