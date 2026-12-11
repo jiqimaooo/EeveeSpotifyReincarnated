@@ -136,6 +136,11 @@ jobs:
           zip -qry "$(basename "$OUT_IPA")" Payload
           rm -rf Payload
 
+      - name: Patch adaptive launch screen
+        run: |
+          chmod +x Tools/patch-launch-screen.sh
+          Tools/patch-launch-screen.sh "$OUT_IPA"
+
       - name: Create Patched Duplicate & LC-inject zxPluginsInject
         run: |
           PATCHED_OUT="${OUT_IPA%.ipa}-patched.ipa"

@@ -256,6 +256,12 @@ jobs:
           chmod +x Tools/alt-icons.sh
           Tools/alt-icons.sh "$OUT_IPA"
 
+      - name: Patch adaptive launch screen
+        if: ${{ inputs.ipa_url != '' }}
+        run: |
+          chmod +x Tools/patch-launch-screen.sh
+          Tools/patch-launch-screen.sh "$OUT_IPA"
+
       - name: Upload IPA artifact
         if: ${{ inputs.ipa_url != '' && (inputs.upload_method == 'artifacts' || inputs.upload_method == 'both') }}
         uses: actions/upload-artifact@v4
