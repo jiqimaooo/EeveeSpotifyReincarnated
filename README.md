@@ -1,59 +1,66 @@
 ![Banner](Images/banner.png?)
 
-# EeveeSpotifyReincarnated (jiqimaooo's Fork)
+# EeveeSpotifyReincarnated — Enhanced Fork (@jiqimaooo)
 
 <p align="center">
   <a href="https://github.com/jiqimaooo/EeveeSpotifyReincarnated/releases/latest"><img src="https://img.shields.io/github/v/release/jiqimaooo/EeveeSpotifyReincarnated?label=Latest%20Release&color=1ED760&style=flat-square" alt="Latest Release" /></a>
   <a href="https://github.com/jiqimaooo/eevee-spotify-hotreload"><img src="https://img.shields.io/badge/Hot--Reload-Dev%20Test%20Channel-orange?style=flat-square" alt="Hot-Reload Dev Builds" /></a>
-  <a href="https://github.com/SideloadLabs/EeveeSpotifyReincarnated/pull/332"><img src="https://img.shields.io/badge/Upstream%20PR-%23332%20(7.6.0)-blue?style=flat-square" alt="Upstream PR #332" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPLv3-blue?style=flat-square" alt="License GPLv3" /></a>
   <a href="https://github.com/SideloadLabs/EeveeSpotifyReincarnated"><img src="https://img.shields.io/badge/Fork%20of-SideloadLabs%2FEeveeSpotifyReincarnated-black?style=flat-square" alt="Upstream Repo" /></a>
 </p>
 
 <p align="center">
-  <a href="#中文说明">简体中文</a> · <a href="#real-device-previews--真机实拍效果">实拍效果 / Previews</a> · <a href="#english-overview">English</a> · <a href="#upstream-readme">Upstream README</a>
+  <a href="#中文说明">简体中文</a> · <a href="#real-device-previews--真机实拍效果">实拍效果 / Previews</a> · <a href="#english-overview">English</a> · <a href="#上游溯源致谢与开源协议--attribution-license--disclaimer">溯源与协议 / Attribution &amp; License</a>
 </p>
 
 > [!IMPORTANT]
-> **Fork 说明 / Fork Notice**
-> 本仓库是 [SideloadLabs/EeveeSpotifyReincarnated](https://github.com/SideloadLabs/EeveeSpotifyReincarnated) 的个人定制增强 Fork（由 [@jiqimaooo](https://github.com/jiqimaooo) 维护），重点围绕 **iOS 26+ 液态玻璃（Liquid Glass）视觉打磨**、**自适应系统深浅色主题** 与 **自动化构建发布** 进行了深度增强。
-> 本 Fork 的全部核心功能与修复已同步提交回馈至上游仓库的 `7.6.0` 分支（详见 [PR #332](https://github.com/SideloadLabs/EeveeSpotifyReincarnated/pull/332)）。
+> **项目来源与独立维护声明 / Attribution & Fork Notice**
 >
-> This repository is a personal enhanced fork of [SideloadLabs/EeveeSpotifyReincarnated](https://github.com/SideloadLabs/EeveeSpotifyReincarnated) maintained by [@jiqimaooo](https://github.com/jiqimaooo), focusing on **adaptive System Light/Dark theming**, **iOS 26+ Liquid Glass UI refinements**, and **automated `.deb` release packaging**. All core features and fixes have also been contributed upstream targeting `7.6.0` ([PR #332](https://github.com/SideloadLabs/EeveeSpotifyReincarnated/pull/332)).
+> 本项目派生自开源项目 [**SideloadLabs/EeveeSpotifyReincarnated**](https://github.com/SideloadLabs/EeveeSpotifyReincarnated)（承袭 `whoeevee/EeveeSpotify` → `Meeep1/EeveeSpotifyRevivedPublic` → `SideloadLabs/EeveeSpotifyReincarnated` 的社区开源脉络），并严格遵循原项目的 [**GNU GPLv3**](LICENSE) 协议继续开源分发。
+>
+> 本仓库由 [@jiqimaooo](https://github.com/jiqimaooo) **作为独立增强分支长期维护与演进**（**并非上游官方版本**），重点深耕 **自适应深浅色主题**、**iOS 26+ 液态玻璃（Liquid Glass）视觉与交互体验**、**性能调优** 及 **沉浸式自定义歌词页** 等增强特性；后续会按需同步上游底层 Spotify 适配，并视情况选择性回馈部分 PR。
+>
+> This repository is an **independently maintained enhanced fork** of [**SideloadLabs/EeveeSpotifyReincarnated**](https://github.com/SideloadLabs/EeveeSpotifyReincarnated) (originally descended from `whoeevee/EeveeSpotify` and `Meeep1/EeveeSpotifyRevivedPublic`), maintained by [@jiqimaooo](https://github.com/jiqimaooo) under the original [**GNU General Public License v3.0**](LICENSE). It includes independent modifications and UI/UX enhancements and is **not an official upstream release**. Upstream compatibility updates are merged as needed, with selected improvements contributed back upstream when appropriate.
 
 ---
 
 ## 中文说明
 
-### ✨ 本 Fork 专属增强特性
+### ✨ 本 Fork 核心增强特性
 
 1. **自适应深浅色主题（跟随系统 / 浅色 / 深色）**
-   - 在 `外观 → 外观模式` 中支持 **跟随系统 / 浅色 / 深色** 实时无重启热切换，同时完整兼容 **开启/关闭液态玻璃** 四种组合，切回深色时无损还原 Spotify 原生深色样式。
+   - 在 `外观 → 外观模式` 中支持 **跟随系统 / 浅色 / 深色** 实时无重启热切换，完整覆盖 **开启 / 关闭液态玻璃 × 浅色 / 深色** 四种组合，切回深色时无损还原 Spotify 原生深色界面。
    - **沉浸页面深色保护**：全屏播放页、歌词、卡拉 OK、Canvas、封面大图查看器（`CoverArtTiltKit`）与全幅深色推荐卡保持深色视觉与白色状态栏文字。
-   - **非液态玻璃浅色深度适配**：原生底栏选中/未选中图标与文字高对比度零闪渲染（拦截底层 `SPTEncoreIconView` `CALayer.setContents:`，解决冷启动闪白与连点闪烁）、搜索页浅色键盘适配、深色专辑迷你播放条智能保白字、浏览分类旋转卡片适配。
+   - **非液态玻璃浅色深度适配**：拦截底层 `SPTEncoreIconView` 渲染实现原生底栏高对比度零闪烁切换，同步完善搜索页浅色键盘、个人中心/歌单页渐变、筛选标签胶囊、深色专辑迷你播放条智能保白字与冷启动防闪黑。
 2. **统一浅色液态玻璃弹层**
-   - 适配「添加到歌单 / 保存到」、「连接设备（DevicePicker）」、「音乐库 `+` 创建菜单」、「上下文菜单（含倍速变调菜单）」等系统底弹层，统一呈现 iOS 26 原生浅色液态玻璃质感与柔和背景遮罩。
+   - 适配「添加到歌单 / 保存到」、「连接设备（DevicePicker）」、「音乐库 `+` 创建菜单」、「上下文菜单（含倍速变调控制）」等系统底弹层，统一呈现 iOS 26 原生浅色液态玻璃质感与柔和遮罩。
 3. **iOS 26+ 液态玻璃底栏与迷你播放条增强**
-   - **上滑折叠融合底栏**：在手机端列表下滑时，底栏自动折叠为左右「主页 / 搜索」圆形液态玻璃按钮，并将迷你播放条无缝嵌入中间融为一行；支持 2–3 个 Tab 防重叠保护。
-   - **迷你播放条宽度自动对齐**：展开状态下与原生液态玻璃底栏胶囊精确等宽对齐。
-   - **通透玻璃底栏（Clear Glass Dock）**：实时切换标准磨砂玻璃（`.regular`）与高通透玻璃（`.clear`），并同步隐藏底部滚动虚化边缘。
-   - **隐藏迷你播放条进度条**：可随时热开关隐藏胶囊底部的细进度条。
-   - **状态横幅底栏高度保护**：开启离线模式/私密会话出现底部横幅时，保持液态玻璃底栏完整胶囊高度不变形，并同步抬升迷你播放条避免重叠。
-   - **冷启动零闪预热**：启动第 0 帧即隐藏原生非液态玻璃底栏并基于本地图标缓存即时预热液态玻璃，消除启动瞬间先闪现原生底栏的问题。
-4. **自动化构建与版本发布**
-   - 云端构建自动递增四段版本号（如 `v7.5.1.1` → `v7.5.1.2`），并同步写入 Release Tag、`.deb` 文件名/包内版本与 App 设置页。
-   - 每次构建自动发布公开正式版 GitHub Release（附带相对上一版本的增量中文更新日志、SHA-256 校验值及免鉴权 `.deb` 直链）。
+   - **上滑折叠融合底栏**：列表下滑时底栏自动折叠为左右「主页 / 搜索」圆形液态玻璃按钮，并将迷你播放条无缝融入中间；支持 2–3 个 Tab 防重叠保护及侧边栏展开对称保护。
+   - **迷你播放条等宽对齐 & 通透玻璃底栏（Clear Glass Dock）**：展开态胶囊与底栏精确等宽对齐，支持实时切换 `.regular` / `.clear` 玻璃材质与隐藏迷你条底部细进度条。
+   - **状态横幅高度保护 & 冷启动零闪预热**：开启离线模式 / 私人听歌房出现底部横幅时保持底栏完整胶囊高度与无缝背景过渡；启动第 0 帧即预热液态玻璃，消除原生底栏闪现。
+4. **首页滚动与切换 Tab 深度性能优化**
+   - 主题引擎新增深色模式零遍历快路径、类标志位掩码与单帧拓扑表面缓存；`UserDefault` 新增线程安全内存解码缓存；全面削减滑动与切 Tab 期间的热路径视图遍历开销。
+5. **标准三段语义化版本与自动化 `.deb` 发布**
+   - 自下一大版本 **`v8.0.0`** 起采用标准三段语义化版本号（`主.次.修`），自动生成附带增量中文更新日志与 SHA-256 校验值的公开 `.deb` Release（同时保留 `rootless` 构建产物）。
 
 ### 📦 下载与使用
 
-- **稳定正式版**：前往本仓库的 [**Latest Release**](https://github.com/jiqimaooo/EeveeSpotifyReincarnated/releases/latest) 页面免鉴权下载最新 rootless `.deb` 插件包，配合 LiveContainer / SideStore / 越狱环境注入使用。
-- **⚡ 抢先测试与热更新通道（更新最快）**：如果你想第一时间体验最新 UI 适配与 Bug 修复，或愿意一起帮忙真机测试，欢迎前往配套测试仓库 [**jiqimaooo/eevee-spotify-hotreload**](https://github.com/jiqimaooo/eevee-spotify-hotreload)！
-  - 所有新修复会**第一时间推送至测试通道**（比正式 Release 更新快得多），经真机充分验证稳定后才会合入本仓库发正式版；
-  - 搭配 **LiveContainer 模块文件夹 + iOS 快捷指令**，无需反复重打包/重签名 IPA，手机点一下即可 2 秒热更新 `EeveeSpotify.dylib`（详细配置教程与快捷指令步骤见测试仓库 README）。
-- **合规声明**：本仓库及测试仓库 **仅公开开源插件产物**（`.deb` / `.dylib`），绝不分发包含闭源 Spotify 二进制的 `.ipa` 文件。
+- **稳定正式版（推荐日常听歌）**：前往本仓库 [**Latest Release**](https://github.com/jiqimaooo/EeveeSpotifyReincarnated/releases/latest) 免鉴权下载最新 `.deb` 插件包，配合 LiveContainer / SideStore / 越狱环境注入使用。
+- **⚡ 抢先测试与热更新通道（更新最快 · 体验待发 `v8.0.0`）**：
+  - 前往配套测试仓库 [**jiqimaooo/eevee-spotify-hotreload**](https://github.com/jiqimaooo/eevee-spotify-hotreload)，第一时间体验尚未发布至正式 Release 的新功能与修复（当前正在高频公测 **`v8.0.0` 的 1:1 Apple Music 沉浸式自定义歌词页、原生歌词全入口零闪烁接管、迷你播放器防点击穿透** 等改动）；
+  - 搭配 **LiveContainer 纯原版未注入 Spotify IPA + 两款官方匿名签名 iOS 快捷指令**（① 首次一键安装与体检 + ② 日常 2 秒极速热更新），无需反复重打包或重签名，详见测试仓库 3 步图文教程。
+- **侧载配套工具建议**：侧载可使用 [LiveContainer](https://github.com/LiveContainer/LiveContainer)、[SideStore](https://sidestore.io)、[FlareStore](https://flarestore.app) 或 [RyukSign](https://github.com/faroukbmiled/RyukSign)；Safari 跳转 Spotify 链接可搭配 [OpenSpotifySafariExtension](https://github.com/BillyCurtis/OpenSpotifySafariExtension)。
+- **合规红线**：本仓库及配套热更新仓库 **仅公开开源插件产物**（`.deb` / `.dylib` / 开源运行时依赖），**绝不托管或分发包含闭源 Spotify 二进制的 `.ipa` 文件**。
 
-### 🙏 致谢
+### ⚠️ 已知服务端限制与歌词源说明
 
-衷心感谢上游项目 [**SideloadLabs/EeveeSpotifyReincarnated**](https://github.com/SideloadLabs/EeveeSpotifyReincarnated) 及其全体维护者与贡献者（[jaydenjcpy](https://github.com/jaydenjcpy)、[faroukbmiled](https://github.com/faroukbmiled)、[Mod4](https://github.com/M0d-4)、[Skye](https://github.com/Meeep1)、[whoeevee](https://github.com/whoeevee) 等）的持续开源维护，没有他们的基础工作就没有本 Fork 的二次增强。
+以下功能受限于 Spotify 服务端鉴权，插件**永远无法解锁**，请勿就此提交 Issue：
+- **极高 / 无损音质（Very High / Lossless）**
+- **Spotify Jam**：发起或远程加入需付费订阅（仅面对面本地加入可用）
+- **AI DJ / AI Playlist**
+- **Spotify Connect**：投屏远控其他设备时由服务端接管播放，行为等同于 Free 账号
+
+自定义歌词支持 4 个歌词源（可在 App 内 `EeveeSpotify → 歌词` 中切换）：**SpicyLyrics**（逐字卡拉 OK）、**LRCLIB**（开源时间轴歌词）、**PetitLyrics**（日文/多语时间轴歌词）、**Genius**（曲库最全，非时间轴同步）。常见问题排查可先查看 [common_issues.md](common_issues.md)。
 
 ---
 
@@ -88,169 +95,74 @@
 
 ## English Overview
 
-### ✨ Fork Enhancements
+### ✨ Key Fork Enhancements
 
 1. **Adaptive Light / Dark Theme (`System` / `Light` / `Dark`)**
-   - Live hot-switching under `Appearance → Appearance Mode` without restarting Spotify, supporting all 4 combinations (**Liquid Glass ON/OFF × Light/Dark**) with lossless Dark mode restoration.
-   - Keeps immersive dark surfaces protected (full-screen Now Playing, Lyrics, Karaoke, Canvas, `CoverArtTiltKit` cover viewer, and full-bleed editorial cards).
-   - Full non-Liquid Glass Light mode compatibility: flicker-free stock tab bar tinting (via `SPTEncoreIconView` `CALayer.setContents:` interception), adaptive Light keyboard appearance, luminance-aware stock mini player text contrast, and rotated Browse category card protection.
+   - Live hot-switching under `Appearance → Appearance Mode` without restarting Spotify across all 4 combinations (**Liquid Glass ON/OFF × Light/Dark**), with lossless stock Dark mode restoration.
+   - Protects immersive dark surfaces (full-screen Now Playing, Lyrics, Karaoke, Canvas, `CoverArtTiltKit` cover viewer, and editorial dark cards) and provides full non-Liquid Glass Light mode compatibility (`SPTEncoreIconView` flicker-free tinting, Light keyboard, profile/search header polish, and zero-flash cold launch).
 2. **Unified Light Liquid Glass Sheets**
-   - Adapts modal sheets (Add to Playlist, Connect Device Picker, Library `+`, Context Menus, and embedded Speed/Pitch controls) to consistent iOS 26 Light Liquid Glass styling.
+   - Adapts modal sheets (Add to Playlist, Connect Device Picker, Library `+`, Context Menus, and Speed/Pitch controls) to consistent iOS 26 Light Liquid Glass styling.
 3. **iOS 26+ Liquid Glass Dock & Mini Player Refinements**
-   - **Scroll-to-Collapse Dock**: Folds the floating tab bar into left/right Home & Search glass circles with the mini player fused inline on compact screens, including overlap protection for 2–3 tab layouts.
-   - **Width Alignment & Clear Glass Dock**: Matches the expanded mini player width to the floating tab bar platter and supports live toggling between `.regular` and `.clear` `UIGlassEffect` styles.
-   - **Hide Mini Player Progress Bar & Banner Height Protection**: Live toggle for the thin bottom progress bar, and full capsule height preservation whenever offline/status banners appear.
-   - **Zero-Flash Cold Launch**: Suppresses non-glass stock tab bar chrome from frame 0 and prewarms the glass tab bar from cached icons so launch never flashes the stock bar first.
-4. **Automated Versioning & `.deb` Releases**
-   - Automatically increments 4-part versions (`v7.5.1.1`, `v7.5.1.2`, …) across the Git tag, `.deb` package, and in-app settings, publishing public `.deb` releases automatically after CI passes (no closed-source `.ipa` files are ever hosted here).
+   - **Scroll-to-Collapse Dock** with 2–3 tab overlap & sidebar alignment protection, **mini player width alignment**, live **Clear Glass Dock** (`.clear` vs. `.regular`), **hide mini player progress bar**, **status banner height protection**, and **zero-flash cold launch prewarming**.
+4. **Scroll & Tab-Switch Performance Optimization**
+   - Dark-mode zero-traversal fast path, class flag bitmasking & per-frame topology caching in the theme engine, plus thread-safe in-memory caching for `UserDefault` settings.
+5. **Standard SemVer & Automated `.deb` Releases**
+   - Transitions to standard 3-part SemVer starting at **`v8.0.0`**, publishing open-source `.deb` releases with incremental changelogs and SHA-256 verification (no closed-source `.ipa` files are ever hosted here).
 
-### 📦 Downloads
+### 📦 Downloads & Dev Hot-Reload Channel
 
-- **Stable Releases**: Grab the latest public rootless `.deb` directly from [**Latest Release**](https://github.com/jiqimaooo/EeveeSpotifyReincarnated/releases/latest) (compatible with LiveContainer, SideStore, and jailbreak setups).
-- **⚡ Dev Hot-Reload Channel (Fastest Updates)**: Want to try the latest fixes early or help test on-device before a formal release? Head over to [**jiqimaooo/eevee-spotify-hotreload**](https://github.com/jiqimaooo/eevee-spotify-hotreload) — new builds land there immediately and support **zero-reinstall 2-second `.dylib` hot-reloading** via LiveContainer + iOS Shortcuts (full setup guide included in its README).
+- **Stable Releases**: Download the latest public `.deb` from [**Latest Release**](https://github.com/jiqimaooo/EeveeSpotifyReincarnated/releases/latest) for LiveContainer, SideStore, or jailbreak setups.
+- **⚡ Dev Hot-Reload Channel (Fastest Updates)**: Try upcoming **`v8.0.0`** features early (including the 1:1 Apple Music-style custom lyrics view, zero-flicker native lyrics entry takeover, and mini player tap-through fixes) at [**jiqimaooo/eevee-spotify-hotreload**](https://github.com/jiqimaooo/eevee-spotify-hotreload) with **zero-reinstall LiveContainer + iOS Shortcuts** hot-reloading.
 
-### 🙏 Acknowledgements
+### ⚠️ Server-Side Restrictions & Lyrics Providers
 
-Huge thanks to the upstream [**SideloadLabs/EeveeSpotifyReincarnated**](https://github.com/SideloadLabs/EeveeSpotifyReincarnated) team and everyone who built and kept EeveeSpotify alive — [jaydenjcpy](https://github.com/jaydenjcpy), [faroukbmiled](https://github.com/faroukbmiled), [Mod4](https://github.com/M0d-4), [Skye (@Meeep1)](https://github.com/Meeep1), [whoeevee](https://github.com/whoeevee), and all community contributors.
+Server-sided features that can **never** be unlocked by a client tweak: **Very High / Lossless audio**, **remote Spotify Jam hosting/joining** (in-person join works), **AI DJ / AI Playlist**, and **Spotify Connect** remote playback behavior (server treats it as Free).
+
+Custom lyrics providers supported: **SpicyLyrics** (word-by-word karaoke), **LRCLIB** (synced), **PetitLyrics** (Japanese/international synced), and **Genius** (unsynced). See [common_issues.md](common_issues.md) before opening an issue.
+
+<details>
+<summary>🛠️ Building an IPA via GitHub Actions / 使用 GitHub Actions 自建 IPA 说明</summary>
+
+1. Fork this repository and enable **Read and Write** permissions under **Settings → Actions → General**.
+2. Go to the **Actions** tab → **Create IPA Packages** → **Run workflow**.
+3. Provide a direct download URL to your own clean decrypted Spotify `.ipa` *(not distributed here for legal reasons)* and the corresponding `.deb` release URL.
+4. Download the generated IPA from your own repository once the workflow completes.
+
+</details>
 
 ---
 
-<a id="upstream-readme"></a>
+## 上游溯源、致谢与开源协议 / Attribution, License & Disclaimer
 
-## Upstream README — EeveeSpotifyReincarnated
+### 🙏 上游脉络与致谢 / Upstream Lineage & Acknowledgements
 
-**Maintainers:** [jaydenjcpy](https://github.com/jaydenjcpy) & [faroukbmiled](https://github.com/faroukbmiled) & [Mod4](https://github.com/M0d-4) <br />
-**Last Update:** `12/1/26` **Spotify Version:** `9.2.2`
+本项目建立在多位开源作者长期贡献的坚实地基之上，谨向全部上游项目与开发者致以诚挚感谢：
 
-This tweak makes Spotify think you have a Premium subscription, granting free listening, just like Spotilife, and provides some additional features like custom lyrics.
-
-> [!NOTE]
-> The original EeveeSpotify repository was disabled due to a [DMCA takedown](https://github.com/github/dmca/blob/master/2025/08/2025-08-14-spotify.md). This repository will not contain IPA packages in the repo itself.
-
-## Custom Lyrics Support
-
-**Spotify 9.1.56 and above** - Full custom lyrics functionality is available with the following providers:
-- **SpicyLyrics**
-- **LRCLIB**
-- **Genius**
-- **PetitLyrics**
-
-## How to build an EeveeSpotify IPA using Github actions
-> [!NOTE]
-> If this your first time, complete following steps before starting:
->
-> 1. Fork this repository using the fork button on the top right
-> 2. On your forked repository, go to **Repository Settings** > **Actions**, enable **Read and Write** permissions.
+- **开源继承脉络 / Project Lineage**：
+  `whoeevee/EeveeSpotify` → `Meeep1/EeveeSpotifyRevivedPublic` → [**`SideloadLabs/EeveeSpotifyReincarnated`**](https://github.com/SideloadLabs/EeveeSpotifyReincarnated) → **`jiqimaooo/EeveeSpotifyReincarnated`**（本独立增强 Fork）
+- **致谢全部上游维护者与贡献者 / Credits**：
+  [jaydenjcpy](https://github.com/jaydenjcpy)、[Ryuk (@faroukbmiled)](https://github.com/faroukbmiled)、[Mod4](https://github.com/M0d-4)、[estrogencat](https://github.com/estrogencat)、[Skye (@Meeep1)](https://github.com/Meeep1)、[whoeevee](https://github.com/whoeevee)、[Spikerko](https://github.com/Spikerko)、[Glonq](https://github.com/Glongq) 以及所有参与代码与翻译贡献的社区成员（详见 [contributors.json](contributors.json)）。
+- **与上游的关系 / Relationship with Upstream**：
+  本 Fork 早期部分主题与液态玻璃增强已回馈至上游（参考历史 [PR #332](https://github.com/SideloadLabs/EeveeSpotifyReincarnated/pull/332)）。后续本仓库将持续独立迭代新功能与界面打磨，按需吸收上游底层兼容性更新，并在合适时选择性向上游回馈改进。
 
 <details>
-  <summary>How to build the EeveeSpotify IPA</summary>
-  <ol>
-    <li>Click on <strong>Sync fork</strong>, and if your branch is out-of-date, click on <strong>Update branch</strong>.</li>
-    <li>Navigate to the <strong>Actions tab</strong> in your forked repository and select <strong>Create IPA Packages</strong> if you're on desktop/widescreen. Tap on <strong>All Workflows</strong> and select <strong>Create IPA Packages</strong> if you're on mobile/portrait.</li>
-    <li>Click the <strong>Run workflow</strong> button located on the right side.</li>
-    <li>Prepare a decrypted .ipa file <em>(we cannot provide this due to legal reasons)</em>, then upload it to a file provider (e.g., filebin.net, filemail.com, or Dropbox is recommended). Paste the URL of the decrypted IPA file in the provided field.</li>
-    <li><strong>NOTE:</strong> Make sure to provide a direct download link to the file, not a link to a webpage. Otherwise, the process will fail.</li>
-    <li>Go to the releases page of the EeveeSpotify repository (<strong>NOT</strong> the fork). Hold and copy the link of the .deb file, which corresponds to your phone's architecture.</li>
-    <li>Make sure all inputs are correct, then click <strong>Run workflow</strong> to start the process.</li>
-    <li>Wait for the build to finish. You can download the EeveeSpotify IPA from the releases section of your forked repo. (If you can't find the releases section, go to your forked repo and add /releases to the URL, i.e., github.com/user/EeveeSpotifyReborn/releases.)</li>
-  </ol>
+<summary>📜 查看上游原始项目背景历史 / Original Upstream Project History</summary>
+
+- **Jan 2024**: Following Spotilife's discontinuation, [whoeevee](https://github.com/whoeevee) reverse-engineered Spotify and created the original **EeveeSpotify** tweak.
+- **Aug 2025**: The original EeveeSpotify repository was disabled following a [DMCA takedown](https://github.com/github/dmca/blob/master/2025/08/2025-08-14-spotify.md).
+- **Dec 2025**: After whoeevee discontinued maintenance, [Skye (@Meeep1)](https://github.com/Meeep1) forked the project as **EeveeSpotifyRevivedPublic**.
+- **Mar 2026**: [jaydenjcpy](https://github.com/jaydenjcpy), [faroukbmiled](https://github.com/faroukbmiled), and [Mod4](https://github.com/M0d-4) forked it to fix logout issues and established **EeveeSpotifyReincarnated** under [SideloadLabs](https://github.com/SideloadLabs/EeveeSpotifyReincarnated).
+
 </details>
 
-## The History
+### ⚖️ 开源协议 / License
 
-In January 2024, Spotilife, the only tweak to get Spotify Premium, stopped working on new Spotify versions. [whoeevee](https://github.com/whoeevee) decompiled Spotilife, reverse-engineered Spotify, intercepted requests, etc., and created EeveeSpotify.
+本项目与上游保持一致，采用 [**GNU General Public License v3.0 (GPLv3)**](LICENSE) 开源协议。你可以依照 GPLv3 条款自由使用、修改与再分发源代码，但须保留原始版权声明、修改说明并以相同 GPLv3 协议开源分发派生作品。
 
-In August 2025, the original EeveeSpotify repository was disabled following a [DMCA takedown](https://github.com/github/dmca/blob/master/2025/08/2025-08-14-spotify.md) by Spotify.
+This project is licensed under the [**GNU General Public License v3.0 (GPLv3)**](LICENSE), preserving all original copyright notices, attribution, and copyleft freedoms of the upstream project.
 
-In December 2025, whoeevee, the maintainer of the EeveeSpotify tweak at the time, announced he would be discontinuing the tweak because of the burden of keeping up with Spotify's constantly changing architectures. Soon after, [Skye (@Meeep1)](https://github.com/Meeep1) forked the original Eevee repo and continued developing the tweak to support newer Spotify versions, under the project name EeveeSpotifyRevivedPublic.
+### ⚠️ 免责声明 / Disclaimer
 
-In March 2026, users of the latest EeveeSpotifyRevivedPublic release (v9.1.28) experienced constant logout issues and reported them to Skye, but EeveeSpotifyRevivedPublic hadn't released any newer updates. During March, I was constantly annoyed by the logout issue and decided to take matters into my own hands: I forked EeveeSpotifyRevivedPublic, fixed the logout issue, and that fork eventually became this repository — **EeveeSpotifyReincarnated** — continuing the legacy of EeveeSpotify for newer versions of Spotify.
-
-Today, EeveeSpotifyReincarnated is maintained by [jaydenjcpy](https://github.com/jaydenjcpy), [faroukbmiled](https://github.com/faroukbmiled), and [Mod4](https://github.com/M0d-4), keeping the tweak alive as Spotify keeps changing.
-
-## Restrictions
-
-Please refrain from opening issues about the following features, as they are server-sided and will **NEVER** work:
-
-- Very High/Lossless audio quality
-- Jam (hosting a Spotify Jam and joining it remotely requires Premium; only joining in-person works)
-- AI DJ/Playlist
-- Spotify Connect (When using Spotify Connect, the device will act as a remote control and stream directly to the connected device. This is a server-sided limitation and is beyond the control of EeveeSpotify, so it will behave as if you have a Free subscription while using this feature.)
-
-## [Common Issues](https://github.com/jaydenjcpy/EeveeSpotifyReincarnated/blob/Master/common_issues.md)
-Please check out the hyperlink above before opening an issue
-
-## Lyrics Support
-
-EeveeSpotify replaces Spotify monthly limited lyrics with one of the following four lyrics providers:
-
-- Genius: Offers the best quality lyrics, provides the most songs, and updates lyrics the fastest. Does not and will never be time-synced.
-
-- LRCLIB: The most open service, offering time-synced lyrics. However, it lacks lyrics for many songs.
-
-- PetitLyrics: Offers plenty of time-synced Japanese and some international lyrics.
-
-- SpicyLyrics : Provides word-by-word karaoke lyrics. A built-in key is used by default. You can use your own key if you want to.
-
-If the tweak is unable to find a song or process the lyrics, you'll see a "Couldn't load the lyrics for this song" message. The lyrics might be wrong for some songs when using Genius due to how the tweak searches songs. While I've made it work in most cases, kindly refrain from opening issues about it.
-
-## How It Works
-
-EeveeSpotify intercepts Spotify requests to load user data, deserializes it, and modifies the parameters in real-time. This method works incredibly stable across supported Spotify versions.
-
-The tweak also sets `trackRowsEnabled` to `true`, allowing you to see track rows and liked tracks on artist pages just like with Premium.
-
-## Installation
-
-For sideloaded IPAs, we recommend using [**SideStore**](https://sidestore.io), or certificate-based signing tools like [**FlareStore**](https://flarestore.app), [**RyukSign**](https://github.com/faroukbmiled/RyukSign) for best compatibility.
-
-To open Spotify links in sideloaded app, use [OpenSpotifySafariExtension](https://github.com/BillyCurtis/OpenSpotifySafariExtension). Remember to activate it and allow access in Settings > Safari > Extensions.
-
-## Contributing
-
-Please read [CONTRIBUTING.md](CONTRIBUTING.md) before opening issues or pull requests.
-
-Contributions are welcome — bug fixes, new features, and translations alike. If you'd like to translate the tweak into your language or improve an existing localization, see [TRANSLATING.md](TRANSLATING.md) for the workflow, the rules, and the `Tools/l10n_lint.py` checker that validates your translation before you open a PR.
-
-## Credits
-Thanks for all of the community's support, also, thanks to all the devs who worked to revive this project. Go check the devs out:
-
-[jaydenjcpy](https://github.com/jaydenjcpy)
-
-[Ryuk](https://github.com/faroukbmiled) 
-
-[Mod4](https://github.com/M0d-4)
-
-[estrogencat](https://github.com/estrogencat)
-
-[Skye](https://github.com/Meeep1) 
-
-[whoeevee](https://github.com/whoeevee) 
-
-[Spikerko](https://github.com/Spikerko)
-
-[Glonq](https://github.com/Glongq)
-
-- This project is a fork of [Meeep1/EeveeSpotifyRevivedPublic](https://github.com/Meeep1/EeveeSpotifyRevivedPublic).
-
-## Vibecoded Pull Requests & AI generated Commit Comments
-
-Please note that there are some vibecoded pull requests and ai generated commit comments in this repository.
-
-## Disclaimer
-
-This project is an **independent modification (tweak)** for the Spotify app. We are **not affiliated, associated, authorized, endorsed by, or in any way officially connected with Spotify**, or any of its subsidiaries or affiliates. 
-
-This tweak is created solely for **personal and educational purposes**. Use it at your own risk.
-
-**We do not take any responsibility for any issues, damages, or consequences** resulting from the use or misuse of this tweak. If something breaks, it's not our problem.
-
-## Star History
-
-<a href="https://www.star-history.com/?repos=SideloadLabs%2FEeveeSpotifyReincarnated&type=date&legend=top-left">
- <picture>
-   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=SideloadLabs/EeveeSpotifyReincarnated&type=date&theme=dark&legend=top-left&sealed_token=C1hKWTv3UNdLAgsZjjCL7Rthp6YSGB4Mm9kIalnH1lgZXZnYVL09WbBt57E-FFzQXg8gZyFOW356S5XMTWmvQdIuEihF66WxqGuJTejmAdJx5XJHxC2l3A" />
-   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/chart?repos=SideloadLabs/EeveeSpotifyReincarnated&type=date&legend=top-left&sealed_token=C1hKWTv3UNdLAgsZjjCL7Rthp6YSGB4Mm9kIalnH1lgZXZnYVL09WbBt57E-FFzQXg8gZyFOW356S5XMTWmvQdIuEihF66WxqGuJTejmAdJx5XJHxC2l3A" />
-   <img alt="Star History Chart" src="https://api.star-history.com/chart?repos=SideloadLabs/EeveeSpotifyReincarnated&type=date&legend=top-left&sealed_token=C1hKWTv3UNdLAgsZjjCL7Rthp6YSGB4Mm9kIalnH1lgZXZnYVL09WbBt57E-FFzQXg8gZyFOW356S5XMTWmvQdIuEihF66WxqGuJTejmAdJx5XJHxC2l3A" />
- </picture>
-</a>
+- 本项目是面向 Spotify 客户端的**独立第三方开源修改插件（Tweak）**，与 Spotify AB 及其任何关联公司**无任何隶属、授权、背书或官方关联**。
+- 本仓库与配套热更新仓库仅用于**个人学习与技术研究**，不分发任何闭源 Spotify `.ipa` 文件。请自行承担使用风险，开发者不对使用或滥用本项目产生的任何后果负责。
+- This project is an independent open-source modification created solely for **personal and educational purposes**. It is **not affiliated with, authorized, or endorsed by Spotify AB**. Use at your own risk; no closed-source `.ipa` binaries are hosted or distributed here.
