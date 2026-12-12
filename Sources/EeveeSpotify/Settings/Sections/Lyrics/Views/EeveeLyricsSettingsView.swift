@@ -39,16 +39,22 @@ struct EeveeLyricsSettingsView: View {
             )
 
             if karaokeOptions.enabled {
+                Toggle(
+                    "karaoke_replace_native_entry".localized,
+                    isOn: $karaokeOptions.replaceNativeLyricsEntry
+                )
+
+                Picker("karaoke_background_style".localized, selection: $karaokeOptions.backgroundStyle) {
+                    ForEach(KaraokeBackgroundStyle.allCases, id: \.self) { style in
+                        Text(style.displayName).tag(style)
+                    }
+                }
+
                 Picker("karaoke_alignment".localized, selection: $karaokeOptions.textAlignment) {
                     ForEach(KaraokeTextAlignment.allCases, id: \.self) { alignment in
                         Text(alignment.displayName).tag(alignment)
                     }
                 }
-
-                Toggle(
-                    "karaoke_reversed_direction".localized,
-                    isOn: $karaokeOptions.reversedDirection
-                )
 
                 VStack(alignment: .leading, spacing: 5) {
                     HStack {
@@ -63,7 +69,7 @@ struct EeveeLyricsSettingsView: View {
         } header: {
             Text("karaoke_section".localized)
         } footer: {
-            Text("karaoke_section_footer".localized)
+            Text("karaoke_section_footer_v2".localized)
         }
     }
     

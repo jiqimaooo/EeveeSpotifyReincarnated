@@ -188,14 +188,28 @@ private func loadCustomLyricsForTrackId(_ trackId: String) throws -> Lyrics {
     return lyrics
 }
 
-/// Feeds the custom lyrics view for sources that only have line-level timing.
+/// Feeds the custom lyrics view for line-synced and static (unsynced) lyrics.
 /// Spicy Lyrics publishes its own (word/syllable) data while parsing, so what it
 /// set during this fetch is never overwritten.
 private func publishLineSyncedKaraokeLyrics(_ dto: LyricsDto, trackId: String, source: LyricsSource, since mark: Int) {
     guard source.supportsCustomLyricsView, !trackId.isEmpty,
           !KaraokeLyricsStore.shared.wasSet(trackId: trackId, since: mark) else { return }
-    guard let karaoke = KaraokeLyricsDto.lineSynced(from: dto, providerName: source.description) else { return }
+    guard let karaoke = KaraokeLyricsDto.customViewLyrics(from: dto, providerName: source.description) else { return }
     KaraokeLyricsStore.shared.set(trackId: trackId, lyrics: karaoke)
+}
+
+/// Bridges Spotify's native `/color-lyrics/v2/track/<id>` response into the custom lyrics view
+/// whenever lyrics replacement is enabled but external providers fail to find the track.
+func publishNativeSpotifyLyricsIfNeeded(path: String, originalLyrics: Lyrics?) {
+    guard UserDefaults.lyricsSource.supportsCustomLyricsView,
+          let originalLyrics,
+          !path.contains("/download/track/"),
+          let trackId = extractTrackId(from: path),
+          !trackId.isEmpty else { return }
+    guard let karaoke = KaraokeLyricsDto.fromNativeSpotifyLyrics(originalLyrics) else { return }
+    if KaraokeLyricsStore.shared.lyrics(forTrackId: trackId) == karaoke { return }
+    KaraokeLyricsStore.shared.set(trackId: trackId, lyrics: karaoke)
+    writeDebugLog("[Lyrics] \(trackId): bridged Spotify native lyrics to custom view (\(karaoke.lines.count) lines, synced=\(karaoke.isTimeSynced))")
 }
 
 private func loadCustomLyricsForCurrentTrack() throws -> Lyrics {

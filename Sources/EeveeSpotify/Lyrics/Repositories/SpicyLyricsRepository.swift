@@ -133,11 +133,12 @@ class SpicyLyricsRepository: LyricsRepository {
 
             let lineText: String
             var karaokeSyllables = [KaraokeSyllableDto]()
+            let isOppositeAligned = entry["OppositeAligned"]?.boolValue ?? false
 
             if let syllables = lead["Syllables"]?.arrayValue, !syllables.isEmpty {
                 karaokeSyllables = SpicyLyricsRepository.syllables(syllables)
                 lineText = karaokeSyllables.plainText
-                if syllables.contains(where: { ($0["TransliteratedText"]?.stringValue ?? "").isEmpty == false }) {
+                if karaokeSyllables.contains(where: { ($0.transliteration ?? "").isEmpty == false }) {
                     hasRomanized = true
                 }
             } else if let text = lead["Text"]?.stringValue {
@@ -146,12 +147,19 @@ class SpicyLyricsRepository: LyricsRepository {
                 continue
             }
 
-            if (lead["TransliteratedText"]?.stringValue ?? "").isEmpty == false { hasRomanized = true }
+            let leadTransliteration = SpicyLyricsRepository.normalizedOptionalText(
+                lead["TransliteratedText"]?.stringValue ?? karaokeSyllables.transliteratedPlainText
+            )
+            if leadTransliteration != nil { hasRomanized = true }
 
             let lineStartMs = lead["StartTime"]?.doubleValue.map { Int($0 * 1000) } ?? 0
             let lineEndMs   = lead["EndTime"]?.doubleValue.map { Int($0 * 1000) }
                 ?? karaokeSyllables.last?.endMs
                 ?? lineStartMs
+            let bgVocals = SpicyLyricsRepository.parseBackgroundVocals(entry["Background"], fallbackStartMs: lineStartMs)
+            if bgVocals.contains(where: { ($0.transliteration ?? "").isEmpty == false }) {
+                hasRomanized = true
+            }
 
             lines.append(LyricsLineDto(content: lineText.lyricsNoteIfEmpty, offsetMs: lineStartMs))
 
@@ -159,7 +167,12 @@ class SpicyLyricsRepository: LyricsRepository {
                 karaokeLines.append(KaraokeLineDto(
                     syllables: karaokeSyllables,
                     startMs: lineStartMs,
-                    endMs: lineEndMs
+                    endMs: max(lineEndMs, lineStartMs),
+                    isOppositeAligned: isOppositeAligned,
+                    backgroundVocals: bgVocals,
+                    transliteration: leadTransliteration,
+                    translation: SpicyLyricsRepository.normalizedOptionalText(lead["TranslatedText"]?.stringValue),
+                    isLineSyncedOnly: false
                 ))
             }
         }
@@ -204,21 +217,54 @@ class SpicyLyricsRepository: LyricsRepository {
         )
     }
 
-    // Source timing sometimes overlaps across lines; clamp so the highlight never runs out of order.
+    // Keep per-line and per-background-vocal syllables strictly monotonic while preserving
+    // natural overlaps between duet/opposite-aligned vocalists and concurrent harmony lines.
     private static func normalizeMonotonicTiming(_ lines: [KaraokeLineDto]) -> [KaraokeLineDto] {
-        var result = lines
-        var previousEndMs = Int.min
+        var result = lines.sorted { lhs, rhs in
+            if lhs.startMs != rhs.startMs { return lhs.startMs < rhs.startMs }
+            return lhs.endMs < rhs.endMs
+        }
+        var previousEndByAlignment: [Bool: Int] = [:]
         for lineIndex in result.indices {
+            let aligned = result[lineIndex].isOppositeAligned
+            let allowOverlap = result.contains(where: { $0.isOppositeAligned != aligned })
+            var cursor = allowOverlap ? Int.min : (previousEndByAlignment[aligned] ?? Int.min)
+
             for syllableIndex in result[lineIndex].syllables.indices {
                 var syllable = result[lineIndex].syllables[syllableIndex]
-                if syllable.startMs < previousEndMs {
-                    syllable.startMs = previousEndMs
+                if syllable.startMs < cursor {
+                    syllable.startMs = cursor
                 }
                 if syllable.endMs < syllable.startMs {
                     syllable.endMs = syllable.startMs
                 }
-                previousEndMs = syllable.endMs
+                cursor = syllable.endMs
                 result[lineIndex].syllables[syllableIndex] = syllable
+            }
+
+            if let first = result[lineIndex].syllables.first {
+                result[lineIndex].startMs = min(result[lineIndex].startMs, first.startMs)
+            }
+            if let last = result[lineIndex].syllables.last {
+                result[lineIndex].endMs = max(result[lineIndex].endMs, last.endMs)
+            }
+            previousEndByAlignment[aligned] = result[lineIndex].endMs
+
+            for bgIndex in result[lineIndex].backgroundVocals.indices {
+                var bgCursor = Int.min
+                for sylIndex in result[lineIndex].backgroundVocals[bgIndex].syllables.indices {
+                    var syl = result[lineIndex].backgroundVocals[bgIndex].syllables[sylIndex]
+                    if syl.startMs < bgCursor { syl.startMs = bgCursor }
+                    if syl.endMs < syl.startMs { syl.endMs = syl.startMs }
+                    bgCursor = syl.endMs
+                    result[lineIndex].backgroundVocals[bgIndex].syllables[sylIndex] = syl
+                }
+                if let last = result[lineIndex].backgroundVocals[bgIndex].syllables.last {
+                    result[lineIndex].backgroundVocals[bgIndex].endMs = max(
+                        result[lineIndex].backgroundVocals[bgIndex].endMs,
+                        last.endMs
+                    )
+                }
             }
         }
         return result
@@ -246,13 +292,27 @@ class SpicyLyricsRepository: LyricsRepository {
             let words = text.split(separator: " ", omittingEmptySubsequences: true)
             guard !words.isEmpty else { continue }
 
+            let isOppositeAligned = entry["OppositeAligned"]?.boolValue ?? false
             let lineEndMs = max(endTime.map { Int($0 * 1000) } ?? lineStartMs, lineStartMs)
+            let lineTransliteration = SpicyLyricsRepository.normalizedOptionalText(
+                entry["Lead"]?["TransliteratedText"]?.stringValue ?? entry["TransliteratedText"]?.stringValue
+            )
+            let lineTranslation = SpicyLyricsRepository.normalizedOptionalText(
+                entry["Lead"]?["TranslatedText"]?.stringValue ?? entry["TranslatedText"]?.stringValue
+            )
+            let bgVocals = SpicyLyricsRepository.parseBackgroundVocals(entry["Background"], fallbackStartMs: lineStartMs)
+
             karaokeLines.append(KaraokeLineDto(
                 syllables: words.map {
                     KaraokeSyllableDto(text: String($0), startMs: lineStartMs, endMs: lineStartMs, isPartOfWord: false)
                 },
                 startMs: lineStartMs,
-                endMs: lineEndMs
+                endMs: lineEndMs,
+                isOppositeAligned: isOppositeAligned,
+                backgroundVocals: bgVocals,
+                transliteration: lineTransliteration,
+                translation: lineTranslation,
+                isLineSyncedOnly: true
             ))
         }
 
@@ -330,9 +390,67 @@ class SpicyLyricsRepository: LyricsRepository {
                 text: text,
                 startMs: startMs,
                 endMs: syllable["EndTime"]?.doubleValue.map { Int($0 * 1000) } ?? startMs,
-                isPartOfWord: syllable["IsPartOfWord"]?.boolValue ?? false
+                isPartOfWord: syllable["IsPartOfWord"]?.boolValue ?? false,
+                transliteration: normalizedOptionalText(syllable["TransliteratedText"]?.stringValue)
             )
         }
+    }
+
+    private static func parseBackgroundVocals(
+        _ rawBackground: SpicyLyricsJSON?,
+        fallbackStartMs: Int
+    ) -> [KaraokeBackgroundVocalDto] {
+        guard let rawBackground else { return [] }
+        let items: [SpicyLyricsJSON]
+        if let array = rawBackground.arrayValue {
+            items = array
+        } else {
+            items = [rawBackground]
+        }
+
+        var parsed: [KaraokeBackgroundVocalDto] = []
+        for item in items {
+            let startMs = item["StartTime"]?.doubleValue.map { Int($0 * 1000) } ?? fallbackStartMs
+            let rawEndMs = item["EndTime"]?.doubleValue.map { Int($0 * 1000) }
+            if let rawSyllables = item["Syllables"]?.arrayValue, !rawSyllables.isEmpty {
+                let syls = syllables(rawSyllables)
+                guard !syls.isEmpty else { continue }
+                let endMs = max(rawEndMs ?? syls.last?.endMs ?? startMs, startMs)
+                let translit = normalizedOptionalText(
+                    item["TransliteratedText"]?.stringValue ?? syls.transliteratedPlainText
+                )
+                parsed.append(KaraokeBackgroundVocalDto(
+                    syllables: syls,
+                    startMs: syls.first?.startMs ?? startMs,
+                    endMs: endMs,
+                    transliteration: translit,
+                    translation: normalizedOptionalText(item["TranslatedText"]?.stringValue),
+                    isLineSyncedOnly: false
+                ))
+            } else if let text = normalizedOptionalText(item["Text"]?.stringValue) {
+                let words = text.split(separator: " ", omittingEmptySubsequences: true)
+                guard !words.isEmpty else { continue }
+                let endMs = max(rawEndMs ?? startMs, startMs)
+                parsed.append(KaraokeBackgroundVocalDto(
+                    syllables: words.map {
+                        KaraokeSyllableDto(text: String($0), startMs: startMs, endMs: startMs, isPartOfWord: false)
+                    },
+                    startMs: startMs,
+                    endMs: endMs,
+                    transliteration: normalizedOptionalText(item["TransliteratedText"]?.stringValue),
+                    translation: normalizedOptionalText(item["TranslatedText"]?.stringValue),
+                    isLineSyncedOnly: true
+                ))
+            }
+        }
+        return parsed
+    }
+
+    private static func normalizedOptionalText(_ raw: String?) -> String? {
+        guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else {
+            return nil
+        }
+        return trimmed
     }
 
     private func emptyDto() -> LyricsDto {

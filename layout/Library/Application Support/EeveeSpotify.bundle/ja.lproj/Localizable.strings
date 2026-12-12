@@ -353,6 +353,13 @@ debug_section_footer = "ログ記録をオンにしてから、ログを書き�
 debug_logging = "デバッグログ記録";
 karaoke_enabled = "カスタム歌詞ビュー";
 karaoke_blur_intensity = "ぼかしの強さ";
+karaoke_replace_native_entry = "純正の全画面歌詞を置き換える";
+karaoke_background_style = "背景スタイル";
+karaoke_bg_style_fluidArtwork = "アートワーク流体";
+karaoke_bg_style_darkGlass = "ダークガラス";
+karaoke_show_pronunciation = "発音・ローマ字を表示";
+karaoke_show_controls = "プレーヤー操作を表示";
+karaoke_section_footer_v2 = "Apple Music 風の流体カラオケ歌詞ページを表示し、自由スクロールやタップでのシークに対応します。";
 
 /* MARK: Added to match en.lproj */
 

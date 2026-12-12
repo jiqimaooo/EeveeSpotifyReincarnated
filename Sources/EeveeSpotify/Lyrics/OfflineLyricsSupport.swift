@@ -142,7 +142,11 @@ func otherProviderLyricsEntry(trackId: String, source: LyricsSource) -> OfflineL
 private func savedSelectedProviderLyrics(trackId: String, originalLyrics: Lyrics?) -> Data? {
     guard let entry = savedOfflineLyricsEntry(trackId: trackId, allowOtherProvider: false),
           var lyrics = savedDisplayLyrics(entry) else { return nil }
-    let buttonLyrics = entry.karaoke.flatMap { try? JSONDecoder().decode(KaraokeLyricsDto.self, from: $0) }
+    let rawSavedLyrics = try? Lyrics(serializedBytes: entry.data)
+    let decodedKaraoke = entry.karaoke.flatMap { try? JSONDecoder().decode(KaraokeLyricsDto.self, from: $0) }
+    let buttonLyrics = decodedKaraoke ?? rawSavedLyrics.flatMap {
+        KaraokeLyricsDto.fromSavedSpotifyLyrics($0, providerName: UserDefaults.lyricsSource.description)
+    }
     applyLyricsColors(&lyrics, originalLyrics: originalLyrics)
     guard let data = try? lyrics.serializedData() else { return nil }
     // What the provider's fetch does: this request marks the playing song, and the button
@@ -190,8 +194,12 @@ func publishSavedLyrics(trackId: String) {
         }
         guard UserDefaults.karaokeOptions.enabled, source.supportsCustomLyricsView,
               KaraokeLyricsStore.shared.lyrics(forTrackId: trackId) == nil,
-              let saved = selected?.karaoke,
-              let karaoke = try? JSONDecoder().decode(KaraokeLyricsDto.self, from: saved) else { return }
+              let selected else { return }
+        let decoded = selected.karaoke.flatMap { try? JSONDecoder().decode(KaraokeLyricsDto.self, from: $0) }
+        let fallback = decoded ?? (try? Lyrics(serializedBytes: selected.data)).flatMap {
+            KaraokeLyricsDto.fromSavedSpotifyLyrics($0, providerName: source.description)
+        }
+        guard let karaoke = fallback else { return }
         KaraokeLyricsStore.shared.set(trackId: trackId, lyrics: karaoke)
     }
 }
@@ -215,7 +223,7 @@ private func offlineEntry(_ dto: LyricsDto, used: LyricsSource, source: LyricsSo
     // or upstream's line-synced view of the provider's answer. Only the selected provider's,
     // since the custom view follows it; nothing for a provider or song online has none for.
     let viewLyrics = used == source && source.supportsCustomLyricsView
-        ? karaoke ?? KaraokeLyricsDto.lineSynced(from: dto, providerName: used.description) : nil
+        ? karaoke ?? KaraokeLyricsDto.customViewLyrics(from: dto, providerName: used.description) : nil
     return (lyrics, viewLyrics.flatMap { try? JSONEncoder().encode($0) }, savedDTO.romanization == .romanized)
 }
 
@@ -401,6 +409,11 @@ func eeveeLyricsData(_ path: String, originalLyrics: Lyrics? = nil, task: URLSes
         SelectedProviderFailure.shared.take(trackId: trackId)
         do { return try getLyricsDataForCurrentTrack(path, originalLyrics: originalLyrics) }
         catch {
+            // If external providers failed while Spotify returned its own native lyrics,
+            // feed those native lines into the custom lyrics view so playback stays unified.
+            if let originalLyrics {
+                publishNativeSpotifyLyricsIfNeeded(path: path, originalLyrics: originalLyrics)
+            }
             // 3. Spotify has no lyrics of its own (its card may be one Eevee added for saved
             // lyrics) and the provider has none online: lyrics saved with an earlier provider,
             // as offline. With Spotify's own lyrics, those stay as before.

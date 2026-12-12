@@ -218,6 +218,8 @@ struct LyricsUncensorFill {
             }
         }
 
-        return KaraokeLineDto(syllables: newSyllables, startMs: original.startMs, endMs: original.endMs)
+        var updated = original
+        updated.syllables = newSyllables
+        return updated
     }
 }

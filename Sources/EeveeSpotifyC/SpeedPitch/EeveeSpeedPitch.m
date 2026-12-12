@@ -62,3 +62,7 @@ BOOL EeveeSpeedPitchPitchFollowsSpeed(void) {
 void EeveeSpeedPitchSetPitchFollowsSpeed(BOOL follows) {
     SpeedPitchEngineSetFollows(follows);
 }
+
+double EeveeSpeedPitchSecondsSinceAudioRendered(void) {
+    return SpeedPitchEngineSecondsSincePlayed();
+}

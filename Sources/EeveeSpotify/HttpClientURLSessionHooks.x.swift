@@ -102,6 +102,9 @@ class HttpClientURLSessionHook: ClassHook<NSObject>, SpotifySessionDelegate {
                     semaphore.signal()
                 }
                 _ = semaphore.wait(timeout: .now() + .milliseconds(18000))
+                if customLyricsData == nil, let originalLyrics {
+                    publishNativeSpotifyLyricsIfNeeded(path: url.path, originalLyrics: originalLyrics)
+                }
                 orig.URLSession(session, dataTask: task, didReceiveData: customLyricsData ?? buffer)
                 orig.URLSession(session, task: task, didCompleteWithError: nil)
                 return

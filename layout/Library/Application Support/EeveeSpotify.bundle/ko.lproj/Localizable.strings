@@ -315,6 +315,13 @@ debug_section_footer = "로깅을 켠 다음 로그를 내보내거나 지우세
 debug_logging = "디버그 로깅";
 karaoke_enabled = "사용자 지정 가사 보기";
 karaoke_blur_intensity = "흐림 강도";
+karaoke_replace_native_entry = "기본 전체 화면 가사 대체";
+karaoke_background_style = "배경 스타일";
+karaoke_bg_style_fluidArtwork = "앨범 아트워크 유체";
+karaoke_bg_style_darkGlass = "다크 글래스";
+karaoke_show_pronunciation = "발음 표기 표시";
+karaoke_show_controls = "재생 컨트롤 표시";
+karaoke_section_footer_v2 = "Apple Music 스타일의 유체 가사 화면을 제공하며 자유 스크롤과 가사 탭 이동을 지원합니다.";
 
 /* MARK: Added to match en.lproj */
 

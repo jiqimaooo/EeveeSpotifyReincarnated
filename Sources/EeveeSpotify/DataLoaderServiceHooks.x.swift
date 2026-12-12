@@ -125,6 +125,9 @@ class SPTDataLoaderServiceHook: ClassHook<NSObject>, SpotifySessionDelegate {
                 }
 
                 _ = semaphore.wait(timeout: .now() + .milliseconds(18000))
+                if customLyricsData == nil, let originalLyrics {
+                    publishNativeSpotifyLyricsIfNeeded(path: url.path, originalLyrics: originalLyrics)
+                }
                 let lyricsPayload = customLyricsData ?? buffer
                 DispatchQueue.main.async { [self] in
                     orig.URLSession(session, dataTask: task, didReceiveData: lyricsPayload)

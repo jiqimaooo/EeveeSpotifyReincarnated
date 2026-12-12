@@ -518,6 +518,13 @@ karaoke_word_synced_button = "自定義歌詞檢視";
 debug_logging = "除錯日誌";
 karaoke_enabled = "自定義歌詞檢視";
 karaoke_blur_intensity = "模糊強度";
+karaoke_replace_native_entry = "接管原生全螢幕歌詞入口";
+karaoke_background_style = "背景風格";
+karaoke_bg_style_fluidArtwork = "封面動態流光";
+karaoke_bg_style_darkGlass = "暗色液態玻璃";
+karaoke_show_pronunciation = "顯示音譯/發音";
+karaoke_show_controls = "顯示頂部資訊與播控列";
+karaoke_section_footer_v2 = "提供 Apple Music 風格流光逐字歌詞頁，支援自由滑動瀏覽與點擊任意歌詞跳轉進度。";
 
 /* MARK: Added to match en.lproj */
 

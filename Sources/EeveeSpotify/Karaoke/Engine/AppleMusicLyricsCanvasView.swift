@@ -1,0 +1,757 @@
+import UIKit
+
+/// Credits footer rendered natively at the bottom of the lyrics canvas.
+final class AppleMusicCreditsRowView: UIView {
+    private let stack = UIStackView()
+    private(set) var computedHeight: CGFloat = 0
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = .clear
+        stack.axis = .vertical
+        stack.spacing = 4
+        addSubview(stack)
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    func configure(
+        writers: [String],
+        provider: String?,
+        maker: String?,
+        uploader: String?,
+        alignment: KaraokeTextAlignment,
+        trackIsRTL: Bool,
+        containerWidth: CGFloat,
+        horizontalInset: CGFloat
+    ) {
+        for view in stack.arrangedSubviews {
+            stack.removeArrangedSubview(view)
+            view.removeFromSuperview()
+        }
+
+        let textAlign: NSTextAlignment = {
+            switch alignment {
+            case .leading: return trackIsRTL ? .right : .left
+            case .center: return .center
+            case .trailing: return trackIsRTL ? .left : .right
+            }
+        }()
+
+        func addLine(_ text: String, size: CGFloat, weight: UIFont.Weight, alpha: CGFloat) {
+            let label = UILabel()
+            label.numberOfLines = 0
+            label.text = text
+            label.font = .systemFont(ofSize: size, weight: weight)
+            label.textColor = UIColor.white.withAlphaComponent(alpha)
+            label.textAlignment = textAlign
+            stack.addArrangedSubview(label)
+        }
+
+        if !writers.isEmpty {
+            addLine("\("lyrics_written_by".localized) \(writers.joined(separator: ", "))", size: 13, weight: .semibold, alpha: 0.42)
+        }
+        if let provider, !provider.isEmpty {
+            addLine("\("lyrics_provided_by".localized) \(provider)", size: 12, weight: .medium, alpha: 0.34)
+        }
+        if let maker, !maker.isEmpty {
+            addLine("\("lyrics_made_by".localized) \(maker)", size: 11, weight: .regular, alpha: 0.28)
+        }
+        if let uploader, !uploader.isEmpty {
+            addLine("\("lyrics_uploaded_by".localized) \(uploader)", size: 11, weight: .regular, alpha: 0.28)
+        }
+
+        let usableWidth = max(60, containerWidth - horizontalInset * 2)
+        let size = stack.systemLayoutSizeFitting(
+            CGSize(width: usableWidth, height: UIView.layoutFittingCompressedSize.height),
+            withHorizontalFittingPriority: .required,
+            verticalFittingPriority: .fittingSizeLevel
+        )
+        stack.frame = CGRect(x: horizontalInset, y: 18, width: usableWidth, height: ceil(size.height))
+        computedHeight = ceil(size.height) + 42
+    }
+}
+
+/// 120Hz CADisplayLink-driven Apple Music lyrics canvas with:
+/// - Per-line independent second-order spring physics + wave stagger delay
+/// - Native iOS inertial scrolling & rubber-banding when the user drags
+/// - Instant unblur on touch, 3.5s idle auto-return to live sync
+/// - Tap-to-seek on any vocal line with light haptic & spring feedback
+/// - Top & bottom soft gradient edge fade mask + visible-window culling
+final class AppleMusicLyricsCanvasView: UIView, UIGestureRecognizerDelegate {
+    private final class RowRecord {
+        let item: AppleMusicTimelineItem
+        let view: UIView
+        var contentY: CGFloat = 0
+        var height: CGFloat = 0
+        var spring: AppleMusicSpringState
+        var currentBlur: Double = 0
+
+        init(item: AppleMusicTimelineItem, view: UIView) {
+            self.item = item
+            self.view = view
+            self.spring = AppleMusicSpringState(initialValue: 0, stiffness: 132.0, damping: 21.5)
+        }
+    }
+
+    var onSeekToMs: ((Int) -> Void)?
+    var onTapEmptySpace: (() -> Void)?
+    var onUserScrollStateChanged: ((Bool) -> Void)?
+
+    private let contentContainer = UIView()
+    private let edgeMaskLayer = CAGradientLayer()
+
+    private var lyrics: KaraokeLyricsDto?
+    private var timeline: [AppleMusicTimelineItem] = []
+    private var rows: [RowRecord] = []
+    private var totalContentHeight: CGFloat = 0
+
+    private var options: KaraokeOptions = UserDefaults.karaokeOptions
+    private var showPronunciation: Bool = UserDefaults.karaokeOptions.showPronunciation
+
+    private var displayLink: CADisplayLink?
+    private var lastTickTimestamp: CFTimeInterval = 0
+
+    private var currentFocusIndex: Int?
+    private var activeIndices: Set<Int> = []
+    private var isUserScrolling = false
+    private var isDragging = false
+    private var manualScrollOffset: CGFloat = 0
+    private var scrollVelocity: CGFloat = 0
+    private var panStartOffset: CGFloat = 0
+    private var resumeAutoFollowDeadline: CFTimeInterval = 0
+    private var lastLaidOutWidth: CGFloat = 0
+
+    private let horizontalInset: CGFloat = 24
+    private let lineSpacing: CGFloat = 24
+    private var trackSupportsPronunciation = false
+
+    private let impactFeedback = UIImpactFeedbackGenerator(style: .light)
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = .clear
+        clipsToBounds = true
+
+        contentContainer.backgroundColor = .clear
+        addSubview(contentContainer)
+
+        setupEdgeFadeMask()
+        setupGestures()
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    deinit {
+        stopDisplayLink()
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        contentContainer.frame = bounds
+        updateEdgeMaskFrame()
+        if abs(bounds.width - lastLaidOutWidth) > 0.5 && lyrics != nil {
+            lastLaidOutWidth = bounds.width
+            rebuildRows()
+        }
+    }
+
+    func updateViewportBoundsChanged(snap: Bool) {
+        updateEdgeMaskFrame()
+        guard !rows.isEmpty else { return }
+        recomputeAllTargetPositions(snap: snap, previousFocus: currentFocusIndex)
+        if snap {
+            applySnappedRowFrames(currentMs: KaraokePlaybackTracker.shared.currentPositionMs())
+        }
+    }
+
+    func setOptions(_ newOptions: KaraokeOptions, showPronunciation: Bool) {
+        let changed = (newOptions != options) || (showPronunciation != self.showPronunciation)
+        self.options = newOptions
+        self.showPronunciation = showPronunciation
+        if changed && lyrics != nil {
+            rebuildRows()
+        }
+    }
+
+    private var isStaticLyricsMode: Bool {
+        lyrics?.isTimeSynced == false
+    }
+
+    func setLyrics(_ newLyrics: KaraokeLyricsDto?) {
+        self.lyrics = newLyrics
+        self.currentFocusIndex = nil
+        self.activeIndices = []
+        self.isUserScrolling = (newLyrics?.isTimeSynced == false)
+        self.isDragging = false
+        self.manualScrollOffset = 0
+        self.scrollVelocity = 0
+        self.lastLaidOutWidth = bounds.width
+        rebuildRows()
+    }
+
+    func startDisplayLink() {
+        guard displayLink == nil else { return }
+        let link = CADisplayLink(target: self, selector: #selector(handleFrame(_:)))
+        if #available(iOS 15.0, *) {
+            link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
+        }
+        link.add(to: .main, forMode: .common)
+        lastTickTimestamp = 0
+        displayLink = link
+    }
+
+    func stopDisplayLink() {
+        displayLink?.invalidate()
+        displayLink = nil
+    }
+
+    func snapToLivePosition() {
+        guard !isStaticLyricsMode else { return }
+        isUserScrolling = false
+        isDragging = false
+        scrollVelocity = 0
+        onUserScrollStateChanged?(false)
+        let currentMs = KaraokePlaybackTracker.shared.currentPositionMs()
+        let focus = AppleMusicLyricTimeline.focus(at: currentMs, in: timeline)
+        currentFocusIndex = focus.primaryIndex
+        activeIndices = focus.activeIndices
+        recomputeAllTargetPositions(snap: true, previousFocus: nil)
+    }
+
+    // MARK: - Setup
+
+    private func setupEdgeFadeMask() {
+        edgeMaskLayer.colors = [
+            UIColor.clear.cgColor,
+            UIColor.black.cgColor,
+            UIColor.black.cgColor,
+            UIColor.clear.cgColor,
+        ]
+        edgeMaskLayer.startPoint = CGPoint(x: 0.5, y: 0.0)
+        edgeMaskLayer.endPoint = CGPoint(x: 0.5, y: 1.0)
+        layer.mask = edgeMaskLayer
+    }
+
+    private func updateEdgeMaskFrame() {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        edgeMaskLayer.frame = bounds
+        // Canvas is already physically clipped between topHeader and bottomControls;
+        // apply clean soft fade solely at the canvas's own top and bottom edges.
+        edgeMaskLayer.locations = [0.0, 0.085, 0.87, 1.0]
+        CATransaction.commit()
+    }
+
+    private func setupGestures() {
+        let pan = UIPanGestureRecognizer(target: self, action: #selector(handlePan(_:)))
+        pan.delegate = self
+        addGestureRecognizer(pan)
+
+        let tap = UITapGestureRecognizer(target: self, action: #selector(handleTap(_:)))
+        tap.require(toFail: pan)
+        addGestureRecognizer(tap)
+    }
+
+    // MARK: - Row Building & Layout
+
+    private func rebuildRows() {
+        for row in rows {
+            row.view.removeFromSuperview()
+        }
+        rows.removeAll()
+        timeline.removeAll()
+
+        guard let lyrics, bounds.width > 40 else { return }
+
+        timeline = AppleMusicLyricTimeline.build(from: lyrics)
+        let baseFontSize = adaptiveFontSize(forWidth: bounds.width)
+        let trackIsRTL = lyrics.isRTL
+        trackSupportsPronunciation = AppleMusicPronunciationPolicy.shouldShowAutomaticPronunciation(forTrackLines: lyrics.lines)
+        let initialMs = KaraokePlaybackTracker.shared.currentPositionMs()
+
+        for item in timeline {
+            let rowView: UIView
+            switch item {
+            case .interlude(_, let startMs, let endMs, let opposite):
+                let interludeView = AppleMusicInterludeDotsView(frame: CGRect(x: 0, y: 0, width: bounds.width, height: 0))
+                interludeView.configure(
+                    startMs: startMs,
+                    endMs: endMs,
+                    isOppositeAligned: opposite,
+                    alignmentOverride: options.textAlignment,
+                    trackIsRTL: trackIsRTL,
+                    horizontalInset: horizontalInset
+                )
+                interludeView.snapInitialState(currentMs: initialMs)
+                rowView = interludeView
+            case .vocal(_, _, let line):
+                let vocalView = AppleMusicLyricsRowView(frame: CGRect(x: 0, y: 0, width: bounds.width, height: 40))
+                vocalView.configure(
+                    line: line,
+                    fontSize: baseFontSize,
+                    alignmentOverride: options.textAlignment,
+                    trackIsRTL: trackIsRTL,
+                    trackSupportsPronunciation: trackSupportsPronunciation,
+                    showPronunciation: showPronunciation,
+                    blurMultiplier: options.blurIntensity,
+                    isStaticMode: isStaticLyricsMode,
+                    containerWidth: bounds.width,
+                    horizontalInset: horizontalInset
+                )
+                rowView = vocalView
+            case .credits(_, let writers, let provider, let maker, let uploader):
+                let creditsView = AppleMusicCreditsRowView(frame: CGRect(x: 0, y: 0, width: bounds.width, height: 40))
+                creditsView.configure(
+                    writers: writers,
+                    provider: provider,
+                    maker: maker,
+                    uploader: uploader,
+                    alignment: options.textAlignment,
+                    trackIsRTL: trackIsRTL,
+                    containerWidth: bounds.width,
+                    horizontalInset: horizontalInset
+                )
+                rowView = creditsView
+            }
+            contentContainer.addSubview(rowView)
+            rows.append(RowRecord(item: item, view: rowView))
+        }
+
+        recalculateVerticalStack()
+
+        if isStaticLyricsMode {
+            isUserScrolling = true
+            manualScrollOffset = min(maxScrollOffset(), max(minScrollOffset(), manualScrollOffset))
+            currentFocusIndex = nil
+            activeIndices = []
+            recomputeAllTargetPositions(snap: true, previousFocus: nil)
+            applySnappedRowFrames(currentMs: 0)
+            return
+        }
+
+        let focus = AppleMusicLyricTimeline.focus(at: initialMs, in: timeline)
+        currentFocusIndex = focus.primaryIndex
+        activeIndices = focus.activeIndices
+        // Snap initial background harmony expansion so frame 0 starts at exact final heights.
+        for (index, record) in rows.enumerated() {
+            if let vocal = record.view as? AppleMusicLyricsRowView {
+                vocal.stepBackgroundExpansion(
+                    currentMs: initialMs,
+                    isActive: activeIndices.contains(index),
+                    isFocus: currentFocusIndex == index,
+                    dt: 1.0,
+                    containerWidth: bounds.width,
+                    horizontalInset: horizontalInset
+                )
+            }
+        }
+        recalculateVerticalStack()
+        recomputeAllTargetPositions(snap: true, previousFocus: nil)
+        applySnappedRowFrames(currentMs: initialMs)
+    }
+
+    /// Synchronously applies exact bounds, centers, visibility, and initial blur/highlight
+    /// immediately after row creation so the very first frame of modal presentation never
+    /// shows stacked lines or a downward jump.
+    private func applySnappedRowFrames(currentMs: Int) {
+        let visibleMinY: CGFloat = -280
+        let visibleMaxY: CGFloat = bounds.height + 280
+
+        for (index, record) in rows.enumerated() {
+            let y = CGFloat(record.spring.value)
+            let isVisible = (y + record.height >= visibleMinY) && (y <= visibleMaxY)
+            record.view.isHidden = !isVisible || record.height < 0.5
+
+            if isVisible {
+                let targetBlur: Double = isStaticLyricsMode ? 0 : AppleMusicCascadeDelayCalculator.targetBlurRadius(
+                    forRow: index,
+                    primaryFocusIndex: currentFocusIndex,
+                    activeIndices: activeIndices,
+                    blurMultiplier: options.blurIntensity,
+                    isUserScrolling: false
+                )
+                record.currentBlur = targetBlur
+                if let vocal = record.view as? AppleMusicLyricsRowView {
+                    let isFocus = (currentFocusIndex == index)
+                    let isPast = (currentFocusIndex != nil) && (index < currentFocusIndex!) && !activeIndices.contains(index)
+                    vocal.updateFrame(
+                        currentMs: Double(currentMs),
+                        isActive: activeIndices.contains(index),
+                        isFocus: isFocus,
+                        isPast: isPast,
+                        blurRadius: CGFloat(targetBlur),
+                        dt: 1.0,
+                        containerWidth: bounds.width,
+                        horizontalInset: horizontalInset
+                    )
+                }
+            }
+
+            let targetHeight = max(0, record.height)
+            let targetFrame = CGRect(x: 0, y: y, width: bounds.width, height: targetHeight)
+            let anchor = record.view.layer.anchorPoint
+            record.view.bounds = CGRect(x: 0, y: 0, width: targetFrame.width, height: targetFrame.height)
+            record.view.center = CGPoint(
+                x: targetFrame.minX + targetFrame.width * anchor.x,
+                y: targetFrame.minY + targetFrame.height * anchor.y
+            )
+        }
+    }
+
+    private func occupiedVerticalSpan(forHeight height: CGFloat) -> CGFloat {
+        height > 1.0 ? (height + lineSpacing) : 0
+    }
+
+    private func recalculateVerticalStack() {
+        var cursorY: CGFloat = 0
+        for record in rows {
+            let h: CGFloat
+            if let vocal = record.view as? AppleMusicLyricsRowView {
+                h = vocal.computedHeight
+            } else if let interlude = record.view as? AppleMusicInterludeDotsView {
+                h = interlude.computedHeight
+            } else if let credits = record.view as? AppleMusicCreditsRowView {
+                h = credits.computedHeight
+            } else {
+                h = 0
+            }
+            record.contentY = cursorY
+            record.height = h
+            cursorY += occupiedVerticalSpan(forHeight: h)
+        }
+        totalContentHeight = max(0, cursorY)
+    }
+
+    private func focusAnchorY() -> CGFloat {
+        if isStaticLyricsMode {
+            // Static plain-text lyrics start cleanly near the top of the viewport for comfortable reading.
+            return 24
+        }
+        // Matches Apple Music's vertical reading zone (~19% into the lyrics viewport, leaving
+        // 1 softly blurred previous line visible above and 6-7 upcoming lines below).
+        let h = max(200, bounds.height)
+        return min(158, max(98, h * 0.19))
+    }
+
+    private func scrollOffsetForFocus(_ focusIndex: Int?) -> CGFloat {
+        guard let idx = focusIndex, idx >= 0, idx < rows.count else { return 0 }
+        return rows[idx].contentY
+    }
+
+    private func minScrollOffset() -> CGFloat { 0 }
+
+    private func maxScrollOffset() -> CGFloat {
+        let h = max(120, bounds.height)
+        if isStaticLyricsMode {
+            let visibleSpan = max(120, h - focusAnchorY() - 28)
+            return max(0, totalContentHeight - visibleSpan)
+        }
+        return max(0, totalContentHeight - h * 0.52)
+    }
+
+    private func recomputeAllTargetPositions(snap: Bool, previousFocus: Int?) {
+        let baseOffset = isUserScrolling ? manualScrollOffset : scrollOffsetForFocus(currentFocusIndex)
+        let anchorY = focusAnchorY()
+
+        for (index, record) in rows.enumerated() {
+            let targetY = Double(anchorY + record.contentY - baseOffset)
+            if snap {
+                record.spring.snap(to: targetY)
+            } else if isUserScrolling {
+                record.spring.setTarget(targetY, delay: 0)
+            } else {
+                let focusIdx = currentFocusIndex ?? 0
+                let delay = AppleMusicCascadeDelayCalculator.delay(
+                    forRow: index,
+                    newFocusIndex: focusIdx,
+                    previousFocusIndex: previousFocus
+                )
+                record.spring.setTarget(targetY, delay: delay)
+            }
+        }
+    }
+
+    // MARK: - 120Hz Frame Loop
+
+    @objc private func handleFrame(_ link: CADisplayLink) {
+        let now = link.timestamp
+        let dt: Double = lastTickTimestamp == 0 ? (1.0 / 60.0) : min(0.05, max(0.001, now - lastTickTimestamp))
+        lastTickTimestamp = now
+
+        guard !rows.isEmpty else { return }
+
+        let staticMode = isStaticLyricsMode
+
+        // 1. Update live timeline focus (skipped for static plain-text lyrics).
+        let preciseMs: Double
+        let currentMs: Int
+        let previousFocus = currentFocusIndex
+        let focusChanged: Bool
+        if staticMode {
+            preciseMs = 0
+            currentMs = 0
+            currentFocusIndex = nil
+            activeIndices = []
+            focusChanged = false
+            isUserScrolling = true
+        } else {
+            preciseMs = KaraokePlaybackTracker.shared.currentPositionMsPrecise()
+            currentMs = Int(preciseMs)
+            let focus = AppleMusicLyricTimeline.focus(at: currentMs, in: timeline)
+            focusChanged = focus.primaryIndex != currentFocusIndex
+            currentFocusIndex = focus.primaryIndex
+            activeIndices = focus.activeIndices
+        }
+
+        // 2. Advance dynamic row heights BEFORE stepping row springs:
+        //    - Interlude rows toggle binary slot height once on entry/collapse and animate smoothly
+        //      through the normal spring targets (entry pushes past lines up while upcoming lines
+        //      stay steady; exit fades dots out first, then collapses so upcoming lines spring up
+        //      while past lines remain stationary).
+        //    - Background harmony vocals expand continuously and propagate deltas rigidly via
+        //      spring.shift(by:) so adjacent rows never freeze or overlap.
+        var anyHeightChanged = false
+        var interludeLayoutChanged = false
+        var newlyExpandedInterludeIndices = Set<Int>()
+        let heightAnchorIndex = previousFocus ?? currentFocusIndex ?? 0
+        for (index, record) in rows.enumerated() {
+            if let interlude = record.view as? AppleMusicInterludeDotsView {
+                // Avoid shifting layout under the user's finger while manually scrolling.
+                if !isUserScrolling && interlude.updateFrame(currentMs: preciseMs, dt: dt) {
+                    record.height = interlude.computedHeight
+                    anyHeightChanged = true
+                    interludeLayoutChanged = true
+                    if interlude.isLayoutExpanded {
+                        newlyExpandedInterludeIndices.insert(index)
+                    }
+                } else if isUserScrolling {
+                    // Keep dot fade/pulse updated in place without mutating manual scroll heights.
+                    let prevH = record.height
+                    _ = interlude.updateFrame(currentMs: preciseMs, dt: dt)
+                    if abs(interlude.computedHeight - prevH) > 0.5 {
+                        record.height = interlude.computedHeight
+                        anyHeightChanged = true
+                    }
+                }
+            } else if let vocal = record.view as? AppleMusicLyricsRowView, !staticMode {
+                let oldSpan = occupiedVerticalSpan(forHeight: record.height)
+                let isFocus = (currentFocusIndex == index)
+                if vocal.stepBackgroundExpansion(
+                    currentMs: currentMs,
+                    isActive: activeIndices.contains(index),
+                    isFocus: isFocus,
+                    dt: dt,
+                    containerWidth: bounds.width,
+                    horizontalInset: horizontalInset
+                ) {
+                    let newHeight = vocal.computedHeight
+                    anyHeightChanged = true
+                    let newSpan = occupiedVerticalSpan(forHeight: newHeight)
+                    let deltaSpan = Double(newSpan - oldSpan)
+                    record.height = newHeight
+                    if !isUserScrolling && abs(deltaSpan) > 0.001 {
+                        if index >= heightAnchorIndex {
+                            if index + 1 < rows.count {
+                                for j in (index + 1)..<rows.count {
+                                    rows[j].spring.shift(by: deltaSpan)
+                                }
+                            }
+                        } else {
+                            for j in 0...index {
+                                rows[j].spring.shift(by: -deltaSpan)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if anyHeightChanged {
+            recalculateVerticalStack()
+        }
+
+        // 3. Handle manual inertial scroll decay & 3.5s idle auto-return (timed lyrics only).
+        if isUserScrolling {
+            if !isDragging {
+                if abs(scrollVelocity) > 8.0 {
+                    manualScrollOffset -= scrollVelocity * CGFloat(dt)
+                    let decay = pow(0.08, dt) // smooth iOS-like friction
+                    scrollVelocity *= CGFloat(decay)
+                } else {
+                    scrollVelocity = 0
+                }
+                // Soft spring pull back inside [minScrollOffset, maxScrollOffset].
+                let clamped = min(maxScrollOffset(), max(minScrollOffset(), manualScrollOffset))
+                if abs(clamped - manualScrollOffset) > 0.5 {
+                    manualScrollOffset += (clamped - manualScrollOffset) * CGFloat(min(1.0, dt * 12.0))
+                    scrollVelocity *= 0.72
+                }
+                if !staticMode && now >= resumeAutoFollowDeadline {
+                    isUserScrolling = false
+                    scrollVelocity = 0
+                    onUserScrollStateChanged?(false)
+                    recomputeAllTargetPositions(snap: false, previousFocus: nil)
+                }
+            }
+        } else if focusChanged || interludeLayoutChanged {
+            recomputeAllTargetPositions(snap: false, previousFocus: previousFocus)
+            // Snap a newly expanded interlude slot directly to its resting center (while its dots are
+            // still at opacity 0) so the 3 dots fade in cleanly in place instead of gliding up from below.
+            for idx in newlyExpandedInterludeIndices where idx < rows.count {
+                rows[idx].spring.snap(to: rows[idx].spring.target)
+            }
+        }
+
+        let anchorY = focusAnchorY()
+        let visibleMinY: CGFloat = -280
+        let visibleMaxY: CGFloat = bounds.height + 280
+
+        for (index, record) in rows.enumerated() {
+            if isUserScrolling {
+                let targetY = Double(anchorY + record.contentY - manualScrollOffset)
+                record.spring.snap(to: targetY)
+            } else {
+                record.spring.step(dt: dt)
+            }
+
+            let y = CGFloat(record.spring.value)
+            let isVisible = (y + record.height >= visibleMinY) && (y <= visibleMaxY)
+            record.view.isHidden = !isVisible || record.height < 0.5
+
+            guard isVisible else {
+                record.currentBlur = 0
+                continue
+            }
+
+            let targetBlur: Double = staticMode ? 0 : AppleMusicCascadeDelayCalculator.targetBlurRadius(
+                forRow: index,
+                primaryFocusIndex: currentFocusIndex,
+                activeIndices: activeIndices,
+                blurMultiplier: options.blurIntensity,
+                isUserScrolling: isUserScrolling
+            )
+            let blurRate = min(1.0, dt * (isUserScrolling ? 16.0 : (targetBlur < record.currentBlur ? 12.0 : 7.0)))
+            record.currentBlur += (targetBlur - record.currentBlur) * blurRate
+            if abs(targetBlur - record.currentBlur) < 0.05 {
+                record.currentBlur = targetBlur
+            }
+
+            if let vocal = record.view as? AppleMusicLyricsRowView {
+                let isFocus = (currentFocusIndex == index)
+                let isPast = (currentFocusIndex != nil) && (index < currentFocusIndex!) && !activeIndices.contains(index)
+                vocal.updateFrame(
+                    currentMs: preciseMs,
+                    isActive: activeIndices.contains(index),
+                    isFocus: isFocus,
+                    isPast: isPast,
+                    blurRadius: CGFloat(record.currentBlur),
+                    dt: dt,
+                    containerWidth: bounds.width,
+                    horizontalInset: horizontalInset
+                )
+            }
+
+            // Position via center + bounds so transform scaling stays stable.
+            let targetHeight = max(0, record.height)
+            let targetFrame = CGRect(x: 0, y: y, width: bounds.width, height: targetHeight)
+            let anchor = record.view.layer.anchorPoint
+            record.view.bounds = CGRect(x: 0, y: 0, width: targetFrame.width, height: targetFrame.height)
+            record.view.center = CGPoint(
+                x: targetFrame.minX + targetFrame.width * anchor.x,
+                y: targetFrame.minY + targetFrame.height * anchor.y
+            )
+        }
+    }
+
+    // MARK: - Gestures
+
+    @objc private func handlePan(_ gesture: UIPanGestureRecognizer) {
+        let translationY = gesture.translation(in: self).y
+        let velocityY = gesture.velocity(in: self).y
+
+        switch gesture.state {
+        case .began:
+            isDragging = true
+            if !isUserScrolling {
+                // Capture current visual offset seamlessly so there is zero jump on touch down.
+                if let focusIdx = currentFocusIndex, focusIdx < rows.count {
+                    let liveY = CGFloat(rows[focusIdx].spring.value)
+                    manualScrollOffset = rows[focusIdx].contentY - (liveY - focusAnchorY())
+                } else {
+                    manualScrollOffset = scrollOffsetForFocus(currentFocusIndex)
+                }
+                isUserScrolling = true
+                onUserScrollStateChanged?(true)
+            }
+            scrollVelocity = 0
+            panStartOffset = manualScrollOffset
+
+        case .changed:
+            let raw = panStartOffset - translationY
+            manualScrollOffset = rubberBand(raw, minVal: minScrollOffset(), maxVal: maxScrollOffset())
+
+        case .ended, .cancelled, .failed:
+            isDragging = false
+            scrollVelocity = max(-2800, min(2800, velocityY))
+            resumeAutoFollowDeadline = CACurrentMediaTime() + 3.5
+
+        default:
+            break
+        }
+    }
+
+    @objc private func handleTap(_ gesture: UITapGestureRecognizer) {
+        if isStaticLyricsMode {
+            onTapEmptySpace?()
+            return
+        }
+        let pt = gesture.location(in: contentContainer)
+        for (index, record) in rows.enumerated() {
+            guard !record.view.isHidden else { continue }
+            let hitRect = CGRect(x: 0, y: CGFloat(record.spring.value) - 8, width: bounds.width, height: record.height + 16)
+            if hitRect.contains(pt) {
+                if case .vocal(_, _, let line) = record.item {
+                    impactFeedback.impactOccurred()
+                    (record.view as? AppleMusicLyricsRowView)?.pulseTapFeedback()
+                    isUserScrolling = false
+                    isDragging = false
+                    scrollVelocity = 0
+                    onUserScrollStateChanged?(false)
+                    let prev = currentFocusIndex
+                    currentFocusIndex = index
+                    activeIndices = [index]
+                    recomputeAllTargetPositions(snap: false, previousFocus: prev)
+                    onSeekToMs?(line.startMs)
+                    return
+                }
+            }
+        }
+        onTapEmptySpace?()
+    }
+
+    private func rubberBand(_ value: CGFloat, minVal: CGFloat, maxVal: CGFloat) -> CGFloat {
+        if value < minVal {
+            let diff = minVal - value
+            return minVal - (diff * 0.35) / (1.0 + diff / 420.0)
+        }
+        if value > maxVal {
+            let diff = value - maxVal
+            return maxVal + (diff * 0.35) / (1.0 + diff / 420.0)
+        }
+        return value
+    }
+
+    private func adaptiveFontSize(forWidth width: CGFloat) -> CGFloat {
+        if width <= 360 { return 28 }
+        if width <= 405 { return 31.5 }
+        return 33.5
+    }
+
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
+        false
+    }
+}

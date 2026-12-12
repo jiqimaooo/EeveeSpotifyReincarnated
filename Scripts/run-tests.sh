@@ -91,6 +91,15 @@ for main_swift in Tests/*/main.swift; do
         VersionHookTarget)
             extra_sources+=("Sources/EeveeSpotify/Shared/Models/VersionHookTarget.swift")
             ;;
+        KaraokeEngine)
+            extra_sources+=(
+                "Sources/EeveeSpotify/Lyrics/Models/KaraokeLyricsDto.swift"
+                "Sources/EeveeSpotify/Lyrics/Models/Settings/KaraokeOptions.swift"
+                "Sources/EeveeSpotify/Karaoke/Engine/AppleMusicLyricTimeline.swift"
+                "Sources/EeveeSpotify/Karaoke/Engine/AppleMusicSpringSolver.swift"
+                "Sources/EeveeSpotify/Karaoke/KaraokeAudioLatencyMonitor.swift"
+            )
+            ;;
     esac
 
     if [ "${#extra_sources[@]}" -gt 0 ]; then

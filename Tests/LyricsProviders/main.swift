@@ -32,7 +32,11 @@ struct LyricsDto {
 final class KaraokeLyricsStore {
     static let shared = KaraokeLyricsStore()
     private(set) var publications = 0
-    func set(trackId: String, lyrics: KaraokeLyricsDto) { publications += 1 }
+    private(set) var lastLyrics: KaraokeLyricsDto?
+    func set(trackId: String, lyrics: KaraokeLyricsDto) {
+        publications += 1
+        lastLyrics = lyrics
+    }
 }
 
 final class ProviderFixture: URLProtocol {
@@ -133,4 +137,69 @@ do { _ = try download(spicy, [.http(503, "")]); fatalError("queued accepted") }
 catch let error as LyricsProviderHTTPError { precondition(error.status == 503) }
 do { _ = try download(spicy, [.http(404, "")]); fatalError("missing accepted") } catch LyricsError.noSuchSong {}
 do { _ = try fetch(spicy, [.http(500, "{}")]); fatalError("playback failure changed") } catch LyricsError.noSuchSong {}
+
+// Spicy rich fields: OppositeAligned duet overlap, nested Background vocals, and TransliteratedText.
+let spicyRich = #"""
+{
+  "Body": {
+    "Type": "Syllable",
+    "HasTransliterations": true,
+    "SongWriters": ["Writer A"],
+    "source": "spicy_lyrics",
+    "Content": [
+      {
+        "Type": "Vocal",
+        "OppositeAligned": false,
+        "Lead": {
+          "StartTime": 5.0,
+          "EndTime": 8.0,
+          "TransliteratedText": "konnichiwa sekai",
+          "Syllables": [
+            {"Text": "こん", "StartTime": 5.0, "EndTime": 6.2, "IsPartOfWord": true, "TransliteratedText": "kon"},
+            {"Text": "にちは", "StartTime": 6.2, "EndTime": 8.0, "IsPartOfWord": false, "TransliteratedText": "nichiwa"}
+          ]
+        },
+        "Background": [
+          {
+            "StartTime": 6.5,
+            "EndTime": 7.8,
+            "Syllables": [
+              {"Text": "oh", "StartTime": 6.5, "EndTime": 7.8, "IsPartOfWord": false}
+            ]
+          }
+        ]
+      },
+      {
+        "Type": "Vocal",
+        "OppositeAligned": true,
+        "Lead": {
+          "StartTime": 7.2,
+          "EndTime": 9.5,
+          "Syllables": [
+            {"Text": "hello", "StartTime": 7.2, "EndTime": 9.5, "IsPartOfWord": false}
+          ]
+        }
+      }
+    ]
+  }
+}
+"""#
+_ = try fetch(spicy, [.http(200, spicyRich)])
+guard let richKaraoke = KaraokeLyricsStore.shared.lastLyrics else { fatalError("missing rich karaoke payload") }
+precondition(richKaraoke.lines.count == 2)
+precondition(richKaraoke.lines[0].isOppositeAligned == false)
+precondition(richKaraoke.lines[0].transliteration == "konnichiwa sekai")
+precondition(richKaraoke.lines[0].backgroundVocals.count == 1)
+precondition(richKaraoke.lines[0].backgroundVocals[0].plainText == "oh")
+precondition(richKaraoke.lines[1].isOppositeAligned == true)
+// Duet overlap must be preserved rather than clamped past the first singer's end time.
+precondition(richKaraoke.lines[1].startMs == 7200)
+precondition(richKaraoke.hasOppositeAlignedLines)
+precondition(richKaraoke.hasTransliteration)
+
+// Backward compatibility: legacy cached KaraokeLineDto JSON without new keys still decodes.
+let legacyLineJson = #"{"syllables":[{"text":"hi","startMs":100,"endMs":200,"isPartOfWord":false}],"startMs":100,"endMs":200}"#
+let decodedLegacyLine = try JSONDecoder().decode(KaraokeLineDto.self, from: Data(legacyLineJson.utf8))
+precondition(decodedLegacyLine.plainText == "hi" && !decodedLegacyLine.isOppositeAligned && decodedLegacyLine.backgroundVocals.isEmpty && !decodedLegacyLine.isLineSyncedOnly)
+
 print("Providers: playback unchanged; downloads read the same text and keep failures apart from missing songs")

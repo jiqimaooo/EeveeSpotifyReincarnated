@@ -443,6 +443,27 @@ private func checkViewDidLoadTraitSafetyAndBidirectionalLaunchWiring() {
             "AdaptiveTheme cold-launch scene/launch handlers must bidirectionally reconcile Light->Dark and Dark->Light transitions")
 }
 
+private func checkMiniPlayerHitTestPassthroughProtectionWiring() {
+    let npb = readSource("Sources/EeveeSpotify/LiquidGlass/GlassNowPlayingBar.x.swift")
+    let collapse = readSource("Sources/EeveeSpotify/LiquidGlass/GlassDockCollapse.x.swift")
+    let liquid = readSource("Sources/EeveeSpotify/LiquidGlass/LiquidGlass.x.swift")
+
+    require(npb.contains("static func pointInCapsule(_ point: CGPoint, bounds: CGRect) -> Bool")
+            && npb.contains("static func isEffectivelyVisible(_ view: UIView, in window: UIWindow) -> Bool")
+            && npb.contains("static func isView(_ candidate: UIView, behind target: UIView) -> Bool")
+            && npb.contains("static func hitTestCard(in window: UIWindow, point: CGPoint, with event: UIEvent?) -> UIView?"),
+            "GlassNowPlayingBar must provide capsule hit-testing, ancestor visibility, and LCA z-order helpers")
+    require(collapse.contains("struct GlassDockHitTestGroup: HookGroup")
+            && collapse.contains("enum GlassDockHitTestRescue")
+            && collapse.contains("class GlassDockWindowHitTestHook: ClassHook<UIWindow>")
+            && collapse.contains("window.rootViewController?.presentedViewController == nil")
+            && collapse.contains("GlassNowPlayingBar.hitTestCard(in: window, point: point, with: event)")
+            && collapse.contains("GlassDockCollapse.hitTestCircleButtons(in: window, point: point, with: event)"),
+            "GlassDockCollapse must install UIWindow hit-test rescue with modal guard and LCA checks to prevent mini player taps passing through to song rows")
+    require(liquid.contains("activate(GlassDockHitTestGroup(), GlassDockWindowHitTestHook.targetName)"),
+            "activateLiquidGlass must activate GlassDockHitTestGroup when tabBar or nowPlaying is enabled")
+}
+
 checkWidthSyncWiring()
 checkDockCollapseWiring()
 checkClearGlassDockWiring()
@@ -455,4 +476,5 @@ checkScrollAndTabSwitchPerfWiring()
 checkSideDrawerHorizontalStabilityWiring()
 checkInvertPageHostWiring()
 checkViewDidLoadTraitSafetyAndBidirectionalLaunchWiring()
-print("Glass dock collapse, width sync, clear glass dock, progress bar, banner height, mini player icons, unified glass sheets, cold-launch zero-flash, adaptive theme, scroll/tab perf, and side-drawer stability regression tests passed")
+checkMiniPlayerHitTestPassthroughProtectionWiring()
+print("Glass dock collapse, width sync, clear glass dock, progress bar, banner height, mini player icons, unified glass sheets, cold-launch zero-flash, adaptive theme, scroll/tab perf, side-drawer stability, and mini player anti-passthrough regression tests passed")

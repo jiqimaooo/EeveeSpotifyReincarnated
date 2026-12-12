@@ -24,8 +24,8 @@ enum LyricsSource: Int, CaseIterable, CustomStringConvertible {
 
     var isReplacingLyrics: Bool { self != .notReplaced }
 
-    /// The custom lyrics view needs time-synced lyrics; Genius only has plain text.
-    var supportsCustomLyricsView: Bool { isReplacingLyrics && self != .genius }
+    /// All replacement lyrics sources support the custom lyrics view (time-synced and static reading mode).
+    var supportsCustomLyricsView: Bool { isReplacingLyrics }
 
     static var defaultSource: LyricsSource {
         .spicylyrics
