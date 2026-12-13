@@ -31,7 +31,10 @@ class GeniusLyricsRepository: LyricsRepository {
             stringUrl += "?\(queryString)"
         }
         
-        let request = URLRequest(url: URL(string: stringUrl)!)
+        guard let url = URL(string: stringUrl) else {
+            throw LyricsError.decodingError
+        }
+        let request = URLRequest(url: url)
 
         let semaphore = DispatchSemaphore(value: 0)
         var data: Data?
@@ -50,8 +53,10 @@ class GeniusLyricsRepository: LyricsRepository {
             throw error
         }
 
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
         guard let data,
-              let rootResponse = try? jsonDecoder.decode(GeniusRootResponse.self, from: data) else {
+              let rootResponse = try? decoder.decode(GeniusRootResponse.self, from: data) else {
             throw LyricsError.decodingError
         }
         return rootResponse.response

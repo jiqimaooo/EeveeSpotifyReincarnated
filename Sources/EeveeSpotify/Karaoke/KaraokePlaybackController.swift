@@ -44,7 +44,9 @@ final class KaraokePlaybackController {
                 return true
             }
             let delta = targetSec - previousSec
-            if controller.responds(to: NSSelectorFromString("seekingAllowed")) {
+            let seekSel = NSSelectorFromString(delta >= 0 ? "seekForwardBySeconds:" : "seekBackwardBySeconds:")
+            if controller.responds(to: NSSelectorFromString("seekingAllowed")),
+               controller.responds(to: seekSel) {
                 let typed = unsafeBitCast(controller, to: KaraokeNowPlayingController.self)
                 if typed.seekingAllowed {
                     if delta >= 0 {
@@ -57,6 +59,7 @@ final class KaraokePlaybackController {
             }
         }
 
+        KaraokePlaybackTracker.shared.clearOptimisticSeek()
         return false
     }
 
@@ -125,9 +128,17 @@ final class KaraokePlaybackController {
                 defer { free(raw) }
                 return String(cString: raw)
             }()
-            let arg = (argType == "d" && name != "seekToMs:") ? seconds : seconds * 1000.0
-            EeveeSBInvokeSeekDouble(target, sel, arg)
-            return true
+            if argType == "d" {
+                let arg = (name == "seekToMs:") ? (seconds * 1000.0) : seconds
+                EeveeSBInvokeSeekDouble(target, sel, arg)
+                return true
+            }
+            if ["q", "Q", "l", "L", "i", "I"].contains(argType) {
+                let value = (name == "seekToMs:") ? Int64(seconds * 1000.0) : Int64(seconds)
+                EeveeSBInvokeSeekInteger(target, sel, value)
+                return true
+            }
+            continue
         }
         return false
     }

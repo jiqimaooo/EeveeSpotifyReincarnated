@@ -4,15 +4,20 @@
 #import "Tweak.h"
 
 UIImage *EeveeRenderTemplate(UIView *view) {
+    if (!view) return nil;
     CGSize size = view.bounds.size;
-    if (size.width < 2 || size.height < 2) return nil;
+    if (!isfinite(size.width) || !isfinite(size.height) || size.width < 2 || size.height < 2) return nil;
     UIImage *image = [[[UIGraphicsImageRenderer alloc] initWithSize:size] imageWithActions:^(UIGraphicsImageRendererContext *context) {
         [view.layer renderInContext:context.CGContext];
     }];
     CGImageRef cg = image.CGImage;
+    if (!cg) return nil;
     size_t width = CGImageGetWidth(cg), height = CGImageGetHeight(cg);
+    if (width == 0 || height == 0 || width > 4096 || height > 4096) return nil;
     NSMutableData *alpha = [NSMutableData dataWithLength:width * height];
+    if (!alpha) return nil;
     CGContextRef context = CGBitmapContextCreate(alpha.mutableBytes, width, height, 8, width, NULL, (CGBitmapInfo)kCGImageAlphaOnly);
+    if (!context) return nil;
     CGContextDrawImage(context, CGRectMake(0, 0, width, height), cg);
     CGContextRelease(context);
     const uint8_t *bytes = alpha.bytes;
@@ -23,14 +28,18 @@ UIImage *EeveeRenderTemplate(UIView *view) {
 }
 
 UIImage *EeveeEncoreIconImage(UIView *live, BOOL active) {
+    if (!live) return nil;
     CGSize size = live.bounds.size;
     Ivar ivar = class_getInstanceVariable(live.class, "icon");
     const char *type = ivar ? ivar_getTypeEncoding(ivar) : NULL;
     id icon = type && type[0] == '@' ? object_getIvar(live, ivar) : nil;
     Class viewClass = NSClassFromString(@"SPTEncoreIconView");
-    if (!icon || !viewClass || size.width < 2) return nil;
+    if (!icon || !viewClass || !isfinite(size.width) || !isfinite(size.height) || size.width < 2 || size.height < 2) return nil;
+    if (![viewClass instancesRespondToSelector:@selector(initWithIcon:)]) return nil;
 
-    UIView *view = ((id (*)(id, SEL, id))objc_msgSend)([viewClass alloc], @selector(initWithIcon:), icon);
+    typedef UIView * __attribute__((ns_returns_retained)) (*EeveeInitWithIconFn)(id __attribute__((ns_consumed)), SEL, id);
+    UIView *view = ((EeveeInitWithIconFn)objc_msgSend)([viewClass alloc], @selector(initWithIcon:), icon);
+    if (!view) return nil;
     view.frame = (CGRect){CGPointZero, size};
     SEL setters[] = {@selector(setForegroundColor:), NSSelectorFromString(@"setActiveForegroundColor:")};
     for (int i = 0; i < 2; i++) {
@@ -54,25 +63,35 @@ static BOOL EeveePressControl(UIControl *control) {
 }
 
 BOOL EeveeFireTap(UIView *root) {
+    if (!root) return NO;
     if ([root isKindOfClass:UIControl.class]) {
         [(UIControl *)root sendActionsForControlEvents:UIControlEventTouchUpInside | UIControlEventPrimaryActionTriggered];
         return YES;
     }
     Ivar targetsIvar = class_getInstanceVariable(UIGestureRecognizer.class, "_targets");
     if (!targetsIvar) return NO;
+    const char *targetsType = ivar_getTypeEncoding(targetsIvar);
+    if (!targetsType || targetsType[0] != '@') return NO;
     NSMutableArray<UIView *> *queue = [NSMutableArray arrayWithObject:root];
     while (queue.count) {
         UIView *view = queue.firstObject;
         [queue removeObjectAtIndex:0];
         [queue addObjectsFromArray:view.subviews];
         if ([view isKindOfClass:UIControl.class] && EeveePressControl((UIControl *)view)) return YES;
-        for (UIGestureRecognizer *recognizer in view.gestureRecognizers) {
+        NSArray<UIGestureRecognizer *> *recognizers = [view.gestureRecognizers copy];
+        for (UIGestureRecognizer *recognizer in recognizers) {
             if (![recognizer isKindOfClass:UITapGestureRecognizer.class] || !recognizer.enabled) continue;
+            id rawTargets = object_getIvar(recognizer, targetsIvar);
+            if (![rawTargets isKindOfClass:NSArray.class]) continue;
+            NSArray *pairs = [(NSArray *)rawTargets copy];
             BOOL fired = NO;
-            for (id pair in object_getIvar(recognizer, targetsIvar)) {
+            for (id pair in pairs) {
                 Ivar targetIvar = class_getInstanceVariable([pair class], "_target");
                 Ivar actionIvar = class_getInstanceVariable([pair class], "_action");
                 if (!targetIvar || !actionIvar) continue;
+                const char *targetType = ivar_getTypeEncoding(targetIvar);
+                const char *actionType = ivar_getTypeEncoding(actionIvar);
+                if (!targetType || targetType[0] != '@' || !actionType || actionType[0] != ':') continue;
                 id target = object_getIvar(pair, targetIvar);
                 SEL action = *(SEL *)((char *)(__bridge void *)pair + ivar_getOffset(actionIvar));
                 if (!target || !action || ![target respondsToSelector:action]) continue;
@@ -93,7 +112,9 @@ static char kColorSinkKey;
 
 // Instance-only subclass of the view's layer, so Spotify's later repaints (UIView or CALayer setter) land in the sink.
 BOOL EeveeInterceptBackground(UIView *view, void (^sink)(UIColor *color)) {
+    if (!view) return NO;
     CALayer *layer = view.layer;
+    if (!layer) return NO;
     Class original = object_getClass(layer);
     NSString *originalName = NSStringFromClass(original);
     objc_setAssociatedObject(layer, &kColorSinkKey, sink, OBJC_ASSOCIATION_COPY_NONATOMIC);
@@ -126,6 +147,7 @@ static char kPinsKey;
 
 // Instance-only subclass that forces an object setter to a pinned value, e.g. keeping a label white when Spotify repaints it.
 BOOL EeveePinSetter(id object, SEL setter, id value) {
+    if (!object || !setter) return NO;
     Class current = object_getClass(object);
     NSString *currentName = NSStringFromClass(current);
     BOOL pinned = [currentName hasPrefix:@"EeveePin_"];

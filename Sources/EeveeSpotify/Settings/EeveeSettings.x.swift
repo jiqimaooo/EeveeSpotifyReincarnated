@@ -15,11 +15,13 @@ class ProfileSettingsSectionHook: ClassHook<NSObject> {
 
     func didSelectRow(_ row: Int) {
         if row == 1 {
-            let rootSettingsController = WindowHelper.shared.findFirstViewController(
+            guard let rootSettingsController = WindowHelper.shared.findFirstViewController(
                 "RootSettingsViewController"
-            )!
-            
-            let navigationController = rootSettingsController.navigationController!
+            ),
+                  let navigationController = rootSettingsController.navigationController else {
+                orig.didSelectRow(row)
+                return
+            }
 
             let eeveeSettingsController = EeveeSettingsViewController(
                 rootSettingsController.view.bounds,

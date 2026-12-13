@@ -2,19 +2,46 @@ import UIKit
 
 struct WindowHelper {
     static let shared = WindowHelper()
-    
-    let window: UIWindow
-    let rootViewController: UIViewController
-    
-    private init() { 
-        self.window = UIApplication.shared.windows.first!
-        self.rootViewController = window.rootViewController!
+
+    private init() {}
+
+    var currentWindow: UIWindow? {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        let orderedScenes = scenes.sorted { lhs, rhs in
+            let rank: (UIScene.ActivationState) -> Int = {
+                switch $0 {
+                case .foregroundActive: return 0
+                case .foregroundInactive: return 1
+                default: return 2
+                }
+            }
+            return rank(lhs.activationState) < rank(rhs.activationState)
+        }
+        for scene in orderedScenes {
+            if let key = scene.windows.first(where: { $0.isKeyWindow && $0.rootViewController != nil }) {
+                return key
+            }
+            if let any = scene.windows.first(where: { !$0.isHidden && $0.rootViewController != nil }) {
+                return any
+            }
+        }
+        return UIApplication.shared.windows.first(where: { $0.isKeyWindow && $0.rootViewController != nil })
+            ?? UIApplication.shared.windows.first(where: { $0.rootViewController != nil })
+            ?? UIApplication.shared.windows.first
+    }
+
+    var currentRootViewController: UIViewController? {
+        currentWindow?.rootViewController
     }
 
     func present(_ viewController: UIViewController) {
-        rootViewController.present(viewController, animated: true)
+        guard var host = currentRootViewController else { return }
+        while let presented = host.presentedViewController, !presented.isBeingDismissed {
+            host = presented
+        }
+        host.present(viewController, animated: true)
     }
-    
+
     func findFirstSubview(_ regex: String, in view: UIView) -> UIView? {
         for subview in view.subviews {
             if NSStringFromClass(type(of: subview)) ~= regex {
@@ -24,37 +51,39 @@ struct WindowHelper {
                 return found
             }
         }
-        
+
         return nil
     }
 
     func findFirstViewController(_ regex: String) -> UIViewController? {
-        let rootView = self.rootViewController.view!
+        guard let rootView = currentRootViewController?.viewIfLoaded else { return nil }
         var result: UIViewController?
-        
+
         func searchViews(_ view: UIView) {
+            if result != nil { return }
             if let viewController = self.viewController(for: view) {
                 if NSStringFromClass(type(of: viewController)) ~= regex {
                     result = viewController
                     return
-                }    
+                }
             }
 
             for subview in view.subviews {
-                searchViews(subview) 
+                searchViews(subview)
+                if result != nil { return }
             }
         }
-        
+
         searchViews(rootView)
         return result
     }
-    
+
     func dismissCurrentViewController() {
-        rootViewController.dismiss(animated: true)
+        currentRootViewController?.dismiss(animated: true)
     }
 
     func overrideUserInterfaceStyle(_ style: UIUserInterfaceStyle) {
-        window.overrideUserInterfaceStyle = style
+        currentWindow?.overrideUserInterfaceStyle = style
     }
 
     func viewController(for view: UIView) -> UIViewController? {

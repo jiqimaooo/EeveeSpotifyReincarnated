@@ -358,8 +358,10 @@ private func checkScrollAndTabSwitchPerfWiring() {
             && adaptive.contains("scheduleChipSubtreeResync")
             && adaptive.contains("@selector(setConfiguration:)"),
             "AdaptiveTheme must maintain dark-mode fast-path, class flag bitmask cache, per-frame topology/surface caches, icon pre-check, color pre-filters, own-subtree pruning, and light-mode chip state transition protection")
-    require(udWrapper.contains("UserDefaultCache") && udWrapper.contains("os_unfair_lock"),
-            "UserDefault property wrapper must cache decoded values in memory with lock protection")
+    require(udWrapper.contains("UserDefaultCache")
+            && udWrapper.contains("NSLock")
+            && !udWrapper.contains("var lock = os_unfair_lock_s()"),
+            "UserDefault property wrapper must cache decoded values in memory with heap-safe lock protection")
     require(npb.contains("EeveeCurrentThemeGeneration()")
             && npb.contains("descendantViewCount")
             && npb.contains("cachedConnectItems")

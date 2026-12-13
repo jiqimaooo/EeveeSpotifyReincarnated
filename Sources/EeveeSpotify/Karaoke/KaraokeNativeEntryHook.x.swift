@@ -104,7 +104,7 @@ class KaraokeLinkDispatcherRedirectHook: ClassHook<NSObject> {
     static let targetName = "SPTLinkDispatcherImplementation"
 
     func navigateToURI(
-        _ uri: NSURL,
+        _ uri: NSURL?,
         options: Int64,
         reason: AnyObject?,
         completionHandler: AnyObject?,
@@ -120,7 +120,7 @@ class KaraokeLinkDispatcherRedirectHook: ClassHook<NSObject> {
     }
 
     func navigateToInternalURI(
-        _ uri: NSURL,
+        _ uri: NSURL?,
         options: Int64,
         reason: AnyObject?,
         resultHandler: AnyObject?
@@ -282,10 +282,21 @@ private enum KaraokeCardExpandInterceptor {
                 return view
             }
         }
-        // 2. Fallback: the rightmost visible arranged view inside the header's horizontal stack view.
-        if let stack = header.eeveeFirst(UIStackView.self, where: { $0.axis == .horizontal && $0.arrangedSubviews.count >= 2 }),
-           let rightmost = stack.arrangedSubviews.filter({ !$0.isHidden && $0.bounds.width > 1 }).max(by: { $0.frame.maxX < $1.frame.maxX }) {
-            return rightmost
+        // 2. Fallback: the rightmost visible expand-like arranged view inside the header's horizontal stack view.
+        if let stack = header.eeveeFirst(UIStackView.self, where: { $0.axis == .horizontal && $0.arrangedSubviews.count >= 2 }) {
+            let candidates = stack.arrangedSubviews.filter { view in
+                guard !view.isHidden, view.bounds.width > 1 else { return false }
+                let id = (view.accessibilityIdentifier ?? "").lowercased()
+                let label = (view.accessibilityLabel ?? "").lowercased()
+                if id.contains("share") || id.contains("translate") || id.contains("more")
+                    || label.contains("share") || label.contains("translate") {
+                    return false
+                }
+                return true
+            }
+            if let rightmost = candidates.max(by: { $0.frame.maxX < $1.frame.maxX }) {
+                return rightmost
+            }
         }
         return nil
     }

@@ -2,6 +2,7 @@ import SwiftUI
 
 struct EeveeSettingsVersionView: View {
     @State private var latestVersion: String?
+    @State private var hasCheckedForUpdate = false
     @State private var isPresentingContributorsSheet = false
     
     private func loadVersion() async throws {
@@ -39,23 +40,25 @@ struct EeveeSettingsVersionView: View {
     
     var body: some View {
         Section {
-            if isUpdateAvailable {
-                Link(
-                    "update_available".localized,
-                    destination: URL(string: "https://github.com/jaydenjcpy/EeveeSpotifyReincarnated/releases")!
-                )
+            if isUpdateAvailable,
+               let releasesURL = URL(string: "https://github.com/\(EeveeSpotify.repoSlug)/releases") {
+                Link("update_available".localized, destination: releasesURL)
             }
         } footer: {
             VStack(alignment: .leading) {
-                if latestVersion == nil {
+                if !hasCheckedForUpdate {
                     HStack(spacing: 10) {
                         ProgressView()
                         Text("checking_for_update".localized)
                     }
                 }
                 else {
-                    Button("\("contributors".localized)...") {
+                    Button {
                         isPresentingContributorsSheet = true
+                    } label: {
+                        Text("\("contributors".localized)...")
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .contentShape(Rectangle())
                     }
                     .foregroundColor(.gray)
                     .font(.subheadline.weight(.semibold))
@@ -66,11 +69,16 @@ struct EeveeSettingsVersionView: View {
             EeveeContributorsSheetView()
         }
         
+        .animation(.default, value: hasCheckedForUpdate)
         .animation(.default, value: latestVersion)
         
         .onAppear {
+            guard !hasCheckedForUpdate else { return }
             Task {
-                try await loadVersion()
+                defer {
+                    hasCheckedForUpdate = true
+                }
+                try? await loadVersion()
             }
         }
     }

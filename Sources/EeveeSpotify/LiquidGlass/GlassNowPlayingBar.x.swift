@@ -199,18 +199,25 @@ enum GlassNowPlayingBar {
             }
             card = found
             misses = 0
-            let intercepted = EeveeInterceptBackground(found) { color in
-                albumColor = color
-                AlbumColor.publish(color)
-                if let pane { GlassKit.tint(pane, tint, style: glassStyle) }
-                if Theme.isLight, let host = container.viewIfLoaded {
-                    lastLightSubtreeSync = CACurrentMediaTime()
-                    EeveeApplyThemeToSubtree(host)
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) { [weak host] in
-                        guard Theme.isLight, let host, host.window != nil else { return }
+            let intercepted = EeveeInterceptBackground(found) { [weak container] color in
+                let applyColor: () -> Void = {
+                    albumColor = color
+                    AlbumColor.publish(color)
+                    if let pane { GlassKit.tint(pane, tint, style: glassStyle) }
+                    if Theme.isLight, let host = container?.viewIfLoaded {
                         lastLightSubtreeSync = CACurrentMediaTime()
                         EeveeApplyThemeToSubtree(host)
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) { [weak host] in
+                            guard Theme.isLight, let host, host.window != nil else { return }
+                            lastLightSubtreeSync = CACurrentMediaTime()
+                            EeveeApplyThemeToSubtree(host)
+                        }
                     }
+                }
+                if Thread.isMainThread {
+                    applyColor()
+                } else {
+                    DispatchQueue.main.async(execute: applyColor)
                 }
             }
             eeveeLog("[EeveeSpotify][Glass] Now playing card %@ %@, color %@",

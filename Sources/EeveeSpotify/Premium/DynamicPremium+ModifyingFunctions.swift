@@ -19,12 +19,15 @@ func modifyRemoteConfiguration(_ configuration: inout UcsResponse) {
             liveMessagingAssignmentKeys.contains("\($0.propertyID.scope).\($0.propertyID.name)")
         }
 
-        configuration.resolve.configuration = try! BundleHelper.shared.resolveConfiguration()
-
-        configuration.assignedValues.removeAll {
-            liveMessagingAssignmentKeys.contains("\($0.propertyID.scope).\($0.propertyID.name)")
+        do {
+            configuration.resolve.configuration = try BundleHelper.shared.resolveConfiguration()
+            configuration.assignedValues.removeAll {
+                liveMessagingAssignmentKeys.contains("\($0.propertyID.scope).\($0.propertyID.name)")
+            }
+            configuration.assignedValues.append(contentsOf: liveMessagingAssignments)
+        } catch {
+            writeDebugLog("[CONFIG] Failed to load bundled resolveConfiguration, keeping live config: \(error)")
         }
-        configuration.assignedValues.append(contentsOf: liveMessagingAssignments)
     }
 
     // Apply targeted changes after an optional full overwrite. Doing it

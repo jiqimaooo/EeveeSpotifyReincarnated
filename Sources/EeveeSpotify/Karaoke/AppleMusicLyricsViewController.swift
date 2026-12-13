@@ -22,6 +22,7 @@ final class AppleMusicLyricsViewController: UIViewController {
     private var retryWorkItem: DispatchWorkItem?
     private var isDismissing = false
     private var hasAppeared = false
+    private var pendingAutoDismiss = false
 
     private let onDismissCallback: (Bool) -> Void
     private let onFallbackToNative: (() -> Void)?
@@ -49,6 +50,7 @@ final class AppleMusicLyricsViewController: UIViewController {
 
     deinit {
         stopTimersAndObservers()
+        KaraokeOverlayPresenter.clearIfActive(self)
     }
 
     override var preferredStatusBarStyle: UIStatusBarStyle { .lightContent }
@@ -90,6 +92,10 @@ final class AppleMusicLyricsViewController: UIViewController {
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         hasAppeared = true
+        if pendingAutoDismiss {
+            pendingAutoDismiss = false
+            dismissSelf(animated: true)
+        }
     }
 
     override func viewWillDisappear(_ animated: Bool) {
@@ -97,6 +103,14 @@ final class AppleMusicLyricsViewController: UIViewController {
         hasAppeared = false
         backgroundView.setActive(false)
         canvasView.stopDisplayLink()
+    }
+
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        if isBeingDismissed || presentingViewController == nil {
+            stopTimersAndObservers()
+            KaraokeOverlayPresenter.clearIfActive(self)
+        }
     }
 
     override func viewDidLayoutSubviews() {
@@ -260,8 +274,10 @@ final class AppleMusicLyricsViewController: UIViewController {
             applyLyrics(nil)
             if isEmbeddedInNative {
                 onFallbackToNative?()
-            } else {
+            } else if hasAppeared {
                 dismissSelf(animated: true)
+            } else {
+                pendingAutoDismiss = true
             }
             return
         }
@@ -270,7 +286,7 @@ final class AppleMusicLyricsViewController: UIViewController {
             missingLyricsRetries = 0
             retryWorkItem?.cancel()
             retryWorkItem = nil
-            if trackChanged || currentLyrics == nil || currentLyrics?.lines.count != fetched.lines.count {
+            if trackChanged || currentLyrics == nil || currentLyrics != fetched {
                 applyLyrics(fetched)
             }
             return

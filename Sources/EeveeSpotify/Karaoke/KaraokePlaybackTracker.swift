@@ -59,7 +59,19 @@ final class KaraokePlaybackTracker {
     private var lastLatencyRampStamp: TimeInterval = 0
 
     private weak var esperantoPlayerRef: AnyObject?
+    private let dumpLock = NSLock()
     private var didDumpStateShape = false
+
+    private static func safeIntMs(fromMilliseconds ms: Double) -> Int {
+        guard ms.isFinite else { return 0 }
+        let clamped = max(0.0, min(ms, Double(Int.max / 2)))
+        return Int(clamped)
+    }
+
+    private static func safeIntMs(fromSeconds sec: Double) -> Int {
+        guard sec.isFinite else { return 0 }
+        return safeIntMs(fromMilliseconds: sec * 1000.0)
+    }
 
     private init() {}
 
@@ -80,8 +92,14 @@ final class KaraokePlaybackTracker {
     }
 
     func processStateChange(state: AnyObject) {
-        if !didDumpStateShape {
+        let shouldDump: Bool = {
+            dumpLock.lock()
+            defer { dumpLock.unlock() }
+            if didDumpStateShape { return false }
             didDumpStateShape = true
+            return true
+        }()
+        if shouldDump {
             karaokeDumpClassMethods("playerState", of: state)
         }
 
@@ -132,7 +150,7 @@ final class KaraokePlaybackTracker {
             let previousArtist = self.lastArtistName
             let previousDuration = self.lastDurationMs
 
-            let speed = rawSpeed ?? self.lastPlaybackSpeed
+            let speed = (rawSpeed?.isFinite == true) ? rawSpeed! : self.lastPlaybackSpeed
             let isPlaying = rawIsPlaying ?? self.lastIsPlaying
             let isPaused = rawIsPaused ?? !isPlaying
             let isBuffering = rawIsBuffering ?? false
@@ -173,9 +191,9 @@ final class KaraokePlaybackTracker {
                 self.playingStartedStamp = 0
             }
 
-            if let pos = rawPosition {
+            if let pos = rawPosition, pos.isFinite, pos >= 0 {
                 // SPTPlayerState.position already accounts for elapsed time since state.timestamp.
-                let compensatedPos = pos
+                let compensatedPos = min(pos, 86_400.0 * 7.0)
                 let trackChangedHere = (trackId != nil && !trackId!.isEmpty && previousObservedTrackId != trackId) || isNonTrackItem
                 if let seekTarget = self.optimisticSeekTargetSec, now < self.optimisticSeekDeadline {
                     // Accept the callback once it converges near the user's requested seek target.
@@ -201,9 +219,11 @@ final class KaraokePlaybackTracker {
                 }
             }
 
-            if let dur = rawDuration, dur > 0 {
+            if let dur = rawDuration, dur.isFinite, dur > 0 {
                 // SPTPlayerState.duration is in seconds (or ms if unusually large).
-                self.lastDurationMs = dur > 10_000 ? Int(dur) : Int(dur * 1000.0)
+                self.lastDurationMs = dur > 10_000
+                    ? Self.safeIntMs(fromMilliseconds: dur)
+                    : Self.safeIntMs(fromSeconds: dur)
             } else if self.observedTrackId != previousObservedTrackId {
                 self.lastDurationMs = 0
             }
@@ -271,6 +291,18 @@ final class KaraokePlaybackTracker {
         }
     }
 
+    func clearOptimisticSeek() {
+        queue.async {
+            self.optimisticSeekTargetSec = nil
+            self.optimisticSeekDeadline = 0
+            self.optimisticSeekHoldTargetSec = nil
+            self.optimisticSeekHoldDeadline = 0
+            DispatchQueue.main.async {
+                NotificationCenter.default.post(name: .eeveeKaraokePlaybackStateChanged, object: nil)
+            }
+        }
+    }
+
     func applyOptimisticPaused(_ paused: Bool) {
         queue.async {
             let now = self.uptimeSec()
@@ -302,13 +334,14 @@ final class KaraokePlaybackTracker {
     /// High-precision interpolated playback position in milliseconds, automatically compensated
     /// for AirPlay (HomePod) and Bluetooth acoustic output latency.
     func currentPositionMs() -> Int {
-        Int(currentPositionMsPrecise())
+        Self.safeIntMs(fromMilliseconds: currentPositionMsPrecise())
     }
 
     /// Sub-millisecond continuous playback position for jitter-free 120Hz glyph sweeps & springs.
     func currentPositionMsPrecise() -> Double {
         queue.sync {
             let sec = compensatedPositionSecLocked(now: uptimeSec())
+            guard sec.isFinite else { return 0.0 }
             return max(0.0, sec) * 1000.0
         }
     }
@@ -322,7 +355,7 @@ final class KaraokePlaybackTracker {
                 trackTitle: lastTrackTitle,
                 artistName: lastArtistName,
                 albumName: lastAlbumName,
-                positionMs: Int(max(0, sec) * 1000.0),
+                positionMs: Self.safeIntMs(fromSeconds: sec),
                 durationMs: lastDurationMs,
                 isPlaying: lastIsPlaying,
                 isPaused: lastIsPaused,
@@ -346,8 +379,8 @@ final class KaraokePlaybackTracker {
             if enriched.albumName.isEmpty, let album = info[MPMediaItemPropertyAlbumTitle] as? String {
                 enriched.albumName = album
             }
-            if enriched.durationMs <= 0, let dur = info[MPMediaItemPropertyPlaybackDuration] as? NSNumber, dur.doubleValue > 0 {
-                enriched.durationMs = Int(dur.doubleValue * 1000.0)
+            if enriched.durationMs <= 0, let dur = info[MPMediaItemPropertyPlaybackDuration] as? NSNumber, dur.doubleValue.isFinite, dur.doubleValue > 0 {
+                enriched.durationMs = Self.safeIntMs(fromSeconds: dur.doubleValue)
             }
         }
         return enriched

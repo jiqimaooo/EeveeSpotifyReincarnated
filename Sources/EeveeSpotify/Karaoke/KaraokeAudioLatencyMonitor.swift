@@ -78,7 +78,9 @@ final class KaraokeAudioLatencyMonitor {
     static let shared = KaraokeAudioLatencyMonitor()
 
     private let lock = NSLock()
+    private let sampleQueue = DispatchQueue(label: "com.eevee.karaoke.audio.latency.sample", qos: .utility)
     private var started = false
+    private var refreshInFlight = false
     private var lastSampleUptime: TimeInterval = 0
     private var cachedRouteKind: KaraokeAudioRouteKind = .local
     private var cachedPortName: String = "Local"
@@ -117,11 +119,11 @@ final class KaraokeAudioLatencyMonitor {
             object: nil
         )
 
-        refreshRouteSample(force: true)
+        scheduleRouteSampleRefresh(force: true)
     }
 
     @objc private func handleAudioRouteOrSessionChange() {
-        refreshRouteSample(force: true)
+        scheduleRouteSampleRefresh(force: true)
     }
 
     /// Returns the effective audio output latency (seconds) to subtract from Spotify's
@@ -133,11 +135,11 @@ final class KaraokeAudioLatencyMonitor {
     ) -> Double {
         let shouldRefresh: Bool
         lock.lock()
-        shouldRefresh = !started || (nowUptime - lastSampleUptime) >= Self.refreshIntervalSec
+        shouldRefresh = !refreshInFlight && (!started || (nowUptime - lastSampleUptime) >= Self.refreshIntervalSec)
         lock.unlock()
 
         if shouldRefresh {
-            refreshRouteSample(force: false, nowUptime: nowUptime)
+            scheduleRouteSampleRefresh(force: false, nowUptime: nowUptime)
         }
 
         let probeAvailable = EeveeSpeedPitchPitchAvailable()
@@ -185,9 +187,9 @@ final class KaraokeAudioLatencyMonitor {
             lock.lock()
             lastLoggedSnapshot = snapshot
             lock.unlock()
-            let repMs = Int(round(reported * 1000.0))
-            let bufMs = Int(round(ioBuffer * 1000.0))
-            let appMs = Int(round(applied * 1000.0))
+            let repMs = reported.isFinite ? Int(round(max(0.0, min(reported, 60.0)) * 1000.0)) : 0
+            let bufMs = ioBuffer.isFinite ? Int(round(max(0.0, min(ioBuffer, 60.0)) * 1000.0)) : 0
+            let appMs = applied.isFinite ? Int(round(max(0.0, min(applied, 60.0)) * 1000.0)) : 0
             writeDebugLog(
                 "[Karaoke][AudioLatency] route=\(routeKind.rawValue) port=\"\(portName)\" reported=\(repMs)ms ioBuffer=\(bufMs)ms applied=\(appMs)ms localAudio=\(localAudioActive)"
             )
@@ -196,7 +198,26 @@ final class KaraokeAudioLatencyMonitor {
         return applied
     }
 
+    private func scheduleRouteSampleRefresh(force: Bool, nowUptime: TimeInterval? = nil) {
+        lock.lock()
+        if refreshInFlight && !force {
+            lock.unlock()
+            return
+        }
+        refreshInFlight = true
+        lock.unlock()
+
+        sampleQueue.async { [weak self] in
+            self?.refreshRouteSample(force: force, nowUptime: nowUptime)
+        }
+    }
+
     private func refreshRouteSample(force: Bool, nowUptime: TimeInterval? = nil) {
+        defer {
+            lock.lock()
+            refreshInFlight = false
+            lock.unlock()
+        }
         let now = nowUptime ?? (Double(DispatchTime.now().uptimeNanoseconds) / 1_000_000_000.0)
         let session = AVAudioSession.sharedInstance()
         let outputs = session.currentRoute.outputs
@@ -218,8 +239,10 @@ final class KaraokeAudioLatencyMonitor {
             }
         }
 
-        let outputLatency = session.outputLatency
-        let ioBuffer = session.ioBufferDuration
+        let rawLatency = session.outputLatency
+        let rawBuffer = session.ioBufferDuration
+        let outputLatency = rawLatency.isFinite ? max(0.0, rawLatency) : 0.0
+        let ioBuffer = rawBuffer.isFinite ? max(0.0, rawBuffer) : 0.0
 
         lock.lock()
         if force || (now - lastSampleUptime) >= Self.refreshIntervalSec {

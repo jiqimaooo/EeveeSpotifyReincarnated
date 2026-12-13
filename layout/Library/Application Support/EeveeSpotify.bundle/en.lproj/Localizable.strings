@@ -156,7 +156,6 @@ debug_section_footer = "Turn on logging, then export or clear the log.";
 
 // Full reset
 resetButtonTitle = "Full Reset";
-resetSubtitle = "Wipes Spotify keychain, sandbox dirs, and app-group containers. Forces re-login. App exits when done.";
 resetFooter = "Force re-login. Wipes Spotify keychain entries, sandbox dirs, and app-group containers. Other sideloaded apps untouched. App exits when done.";
 
 // Settings Bar

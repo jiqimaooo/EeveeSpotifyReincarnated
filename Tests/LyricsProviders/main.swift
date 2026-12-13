@@ -91,12 +91,15 @@ func download(_ repo: LyricsRepository, _ replies: [ProviderFixture.Reply]) thro
     try LyricsDownloadHTTP.perform(isCancelled: { false }) { try fetch(repo, replies) }
 }
 
-// Playback and downloads read the same provider answer the same way.
+// Playback and downloads read the same provider answer the same way without dropping the final non-empty line.
 let lrcBody = #"{"name":"Song","instrumental":false,"plainLyrics":"first\nlast"}"#
 let result1 = try fetch(lrc, [.http(200, lrcBody)])
-precondition(result1.lines.map(\.content) == ["first"])
+precondition(result1.lines.map(\.content) == ["first", "last"])
 let result2 = try download(lrc, [.http(200, lrcBody)])
-precondition(result2.lines.map(\.content) == ["first"])
+precondition(result2.lines.map(\.content) == ["first", "last"])
+let lrcTrailingNewlineBody = #"{"name":"Song","instrumental":false,"plainLyrics":"first\nlast\n"}"#
+let resultTrailing = try fetch(lrc, [.http(200, lrcTrailingNewlineBody)])
+precondition(resultTrailing.lines.map(\.content) == ["first", "last"])
 let result3 = try fetch(lrc, [.http(200, #"{"name":"Song","instrumental":true}"#)])
 precondition(result3.lines.isEmpty)
 

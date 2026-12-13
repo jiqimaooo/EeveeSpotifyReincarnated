@@ -2,8 +2,18 @@ import UIKit
 
 /// Presents the native Apple Music-style lyrics view as a full-screen modal.
 final class KaraokeOverlayPresenter {
-    private(set) static var isPresented = false
     private static weak var activeController: AppleMusicLyricsViewController?
+
+    static var isPresented: Bool {
+        guard let controller = activeController else { return false }
+        return controller.presentingViewController != nil || controller.isBeingPresented
+    }
+
+    static func clearIfActive(_ controller: AppleMusicLyricsViewController) {
+        if activeController === controller {
+            activeController = nil
+        }
+    }
 
     static func present(from hostOverride: UIViewController? = nil) {
         guard !isPresented else { return }
@@ -15,8 +25,11 @@ final class KaraokeOverlayPresenter {
             writeDebugLog("[Karaoke] present() skipped: requires iOS 15+")
             return
         }
-        guard let host = resolvePresenterHost(preferred: hostOverride) else {
-            writeDebugLog("[Karaoke] present() called but no top view controller found")
+        guard let host = resolvePresenterHost(preferred: hostOverride),
+              !host.isBeingPresented,
+              !host.isBeingDismissed,
+              host.presentedViewController == nil else {
+            writeDebugLog("[Karaoke] present() called but no ready top view controller found")
             return
         }
         guard let trackId = KaraokePlaybackTracker.shared.currentTrackId(),
@@ -30,11 +43,9 @@ final class KaraokeOverlayPresenter {
             lyrics: lyrics,
             isEmbeddedInNative: false,
             onDismiss: { animated in
-                guard isPresented else { return }
-                isPresented = false
-                let target = activeController
+                guard let target = activeController else { return }
                 activeController = nil
-                target?.dismiss(animated: animated)
+                target.dismiss(animated: animated)
             }
         )
 
@@ -42,7 +53,6 @@ final class KaraokeOverlayPresenter {
         controller.modalPresentationStyle = .overFullScreen
         controller.modalTransitionStyle = .coverVertical
 
-        isPresented = true
         activeController = controller
         host.present(controller, animated: true)
     }
@@ -61,8 +71,8 @@ final class KaraokeOverlayPresenter {
     }
 
     private static func topVC() -> UIViewController? {
-        var top = WindowHelper.shared.rootViewController
-        while let presented = top.presentedViewController {
+        guard var top = WindowHelper.shared.currentRootViewController else { return nil }
+        while let presented = top.presentedViewController, !presented.isBeingDismissed {
             top = presented
         }
         return top

@@ -45,8 +45,10 @@ final class AppleMusicFluidBackgroundView: UIView {
     private var glassOverlay: UIVisualEffectView?
 
     private var isVisible = false
-    private var isInForeground = true
+    private var isInForeground = UIApplication.shared.applicationState != .background
     private var backgroundStyle: KaraokeBackgroundStyle = .fluidArtwork
+    private var pendingInitialArtwork: UIImage?
+    private var pendingTransitionArtwork: UIImage?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -92,7 +94,14 @@ final class AppleMusicFluidBackgroundView: UIView {
 
     func setInitialArtwork(_ image: UIImage, dominantColors: [UIColor]) {
         updateFallbackGradientColors(dominantColors)
-        renderer?.setInitialArtworkSynchronously(image)
+        if isInForeground {
+            pendingInitialArtwork = nil
+            pendingTransitionArtwork = nil
+            renderer?.setInitialArtworkSynchronously(image)
+        } else {
+            pendingInitialArtwork = image
+            pendingTransitionArtwork = nil
+        }
         if let tint = dominantColors.first ?? AlbumColor.current,
            #available(iOS 26.0, *),
            let glassOverlay {
@@ -105,7 +114,12 @@ final class AppleMusicFluidBackgroundView: UIView {
     func updateArtwork(_ image: UIImage?, dominantColors: [UIColor]) {
         updateFallbackGradientColors(dominantColors)
         if let image {
-            renderer?.transition(to: image)
+            if isInForeground {
+                pendingTransitionArtwork = nil
+                renderer?.transition(to: image)
+            } else {
+                pendingTransitionArtwork = image
+            }
         }
         if let tint = dominantColors.first ?? AlbumColor.current,
            #available(iOS 26.0, *),
@@ -183,6 +197,7 @@ final class AppleMusicFluidBackgroundView: UIView {
 
         self.mtkView = view
         self.renderer = renderer
+        renderer.setAllowsGPUWork(isInForeground)
         fallbackGradientLayer.isHidden = false
     }
 
@@ -212,6 +227,12 @@ final class AppleMusicFluidBackgroundView: UIView {
         )
         NotificationCenter.default.addObserver(
             self,
+            selector: #selector(handleWillResignActive),
+            name: UIApplication.didEnterBackgroundNotification,
+            object: nil
+        )
+        NotificationCenter.default.addObserver(
+            self,
             selector: #selector(handleDidBecomeActive),
             name: UIApplication.didBecomeActiveNotification,
             object: nil
@@ -220,11 +241,21 @@ final class AppleMusicFluidBackgroundView: UIView {
 
     @objc private func handleWillResignActive() {
         isInForeground = false
+        renderer?.setAllowsGPUWork(false)
         updateRenderPauseState()
     }
 
     @objc private func handleDidBecomeActive() {
         isInForeground = true
+        renderer?.setAllowsGPUWork(true)
+        if let initial = pendingInitialArtwork {
+            pendingInitialArtwork = nil
+            renderer?.setInitialArtworkSynchronously(initial)
+        }
+        if let transition = pendingTransitionArtwork {
+            pendingTransitionArtwork = nil
+            renderer?.transition(to: transition)
+        }
         updateRenderPauseState()
     }
 
@@ -264,6 +295,7 @@ final class AppleMusicFluidBackgroundView: UIView {
         private var currentDim: Float = 0.0
 
         private let stateLock = NSLock()
+        private var allowsGPUWork = true
         private let textureQueue = DispatchQueue(label: "com.eevee.karaoke.metal.texture", qos: .userInitiated)
 
         init?(device: MTLDevice) {
@@ -313,6 +345,19 @@ final class AppleMusicFluidBackgroundView: UIView {
             super.init()
         }
 
+        func setAllowsGPUWork(_ allowed: Bool) {
+            stateLock.lock()
+            allowsGPUWork = allowed
+            stateLock.unlock()
+        }
+
+        private func isGPUWorkAllowed() -> Bool {
+            stateLock.lock()
+            let allowed = allowsGPUWork
+            stateLock.unlock()
+            return allowed
+        }
+
         func setPlaying(_ playing: Bool) {
             stateLock.lock()
             targetSpeed = playing ? 1.0 : 0.08
@@ -326,6 +371,7 @@ final class AppleMusicFluidBackgroundView: UIView {
         }
 
         func setInitialArtworkSynchronously(_ image: UIImage) {
+            guard isGPUWorkAllowed() else { return }
             guard let cgImage = Self.resizedCGImage(image, maxDimension: 256) else { return }
             let loader = MTKTextureLoader(device: device)
             guard let texture = try? loader.newTexture(cgImage: cgImage, options: [
@@ -341,9 +387,10 @@ final class AppleMusicFluidBackgroundView: UIView {
         }
 
         func transition(to image: UIImage) {
+            guard isGPUWorkAllowed() else { return }
             guard let cgImage = Self.resizedCGImage(image, maxDimension: 256) else { return }
             textureQueue.async { [weak self] in
-                guard let self else { return }
+                guard let self, self.isGPUWorkAllowed() else { return }
                 let loader = MTKTextureLoader(device: self.device)
                 guard let texture = try? loader.newTexture(cgImage: cgImage, options: [
                     .SRGB: false,
@@ -368,6 +415,7 @@ final class AppleMusicFluidBackgroundView: UIView {
         func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {}
 
         func draw(in view: MTKView) {
+            guard isGPUWorkAllowed() else { return }
             guard let drawable = view.currentDrawable,
                   let presentPassDesc = view.currentRenderPassDescriptor,
                   let commandBuffer = commandQueue.makeCommandBuffer() else {

@@ -142,12 +142,36 @@ final class AppleMusicLyricsCanvasView: UIView, UIGestureRecognizerDelegate {
         setupGestures()
     }
 
+    private final class WeakDisplayLinkProxy: NSObject {
+        weak var target: AppleMusicLyricsCanvasView?
+
+        init(target: AppleMusicLyricsCanvasView) {
+            self.target = target
+        }
+
+        @objc func tick(_ link: CADisplayLink) {
+            guard let target else {
+                link.invalidate()
+                return
+            }
+            target.handleFrame(link)
+        }
+    }
+
+    private var isDisplayLinkWanted = false
+    private var isAppInForeground = UIApplication.shared.applicationState != .background
+    private var lifecycleObservers: [NSObjectProtocol] = []
+
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
     }
 
     deinit {
-        stopDisplayLink()
+        for observer in lifecycleObservers {
+            NotificationCenter.default.removeObserver(observer)
+        }
+        lifecycleObservers.removeAll()
+        tearDownDisplayLink()
     }
 
     override func layoutSubviews() {
@@ -195,17 +219,64 @@ final class AppleMusicLyricsCanvasView: UIView, UIGestureRecognizerDelegate {
     }
 
     func startDisplayLink() {
-        guard displayLink == nil else { return }
-        let link = CADisplayLink(target: self, selector: #selector(handleFrame(_:)))
-        if #available(iOS 15.0, *) {
-            link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
-        }
-        link.add(to: .main, forMode: .common)
-        lastTickTimestamp = 0
-        displayLink = link
+        installLifecycleObserversIfNeeded()
+        isDisplayLinkWanted = true
+        isAppInForeground = UIApplication.shared.applicationState != .background
+        updateDisplayLinkState()
     }
 
     func stopDisplayLink() {
+        isDisplayLinkWanted = false
+        tearDownDisplayLink()
+    }
+
+    private func installLifecycleObserversIfNeeded() {
+        guard lifecycleObservers.isEmpty else { return }
+        let nc = NotificationCenter.default
+        lifecycleObservers.append(nc.addObserver(
+            forName: UIApplication.willResignActiveNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            self?.isAppInForeground = false
+            self?.updateDisplayLinkState()
+        })
+        lifecycleObservers.append(nc.addObserver(
+            forName: UIApplication.didEnterBackgroundNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            self?.isAppInForeground = false
+            self?.updateDisplayLinkState()
+        })
+        lifecycleObservers.append(nc.addObserver(
+            forName: UIApplication.didBecomeActiveNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            self?.isAppInForeground = true
+            self?.updateDisplayLinkState()
+        })
+    }
+
+    private func updateDisplayLinkState() {
+        let shouldRun = isDisplayLinkWanted && isAppInForeground
+        if shouldRun {
+            guard displayLink == nil else { return }
+            let proxy = WeakDisplayLinkProxy(target: self)
+            let link = CADisplayLink(target: proxy, selector: #selector(WeakDisplayLinkProxy.tick(_:)))
+            if #available(iOS 15.0, *) {
+                link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
+            }
+            link.add(to: .main, forMode: .common)
+            lastTickTimestamp = 0
+            displayLink = link
+        } else {
+            tearDownDisplayLink()
+        }
+    }
+
+    private func tearDownDisplayLink() {
         displayLink?.invalidate()
         displayLink = nil
     }
@@ -500,7 +571,8 @@ final class AppleMusicLyricsCanvasView: UIView, UIGestureRecognizerDelegate {
             focusChanged = false
             isUserScrolling = true
         } else {
-            preciseMs = KaraokePlaybackTracker.shared.currentPositionMsPrecise()
+            let rawMs = KaraokePlaybackTracker.shared.currentPositionMsPrecise()
+            preciseMs = rawMs.isFinite ? max(0.0, min(rawMs, Double(Int.max / 2))) : 0.0
             currentMs = Int(preciseMs)
             let focus = AppleMusicLyricTimeline.focus(at: currentMs, in: timeline)
             focusChanged = focus.primaryIndex != currentFocusIndex
@@ -531,12 +603,7 @@ final class AppleMusicLyricsCanvasView: UIView, UIGestureRecognizerDelegate {
                     }
                 } else if isUserScrolling {
                     // Keep dot fade/pulse updated in place without mutating manual scroll heights.
-                    let prevH = record.height
                     _ = interlude.updateFrame(currentMs: preciseMs, dt: dt)
-                    if abs(interlude.computedHeight - prevH) > 0.5 {
-                        record.height = interlude.computedHeight
-                        anyHeightChanged = true
-                    }
                 }
             } else if let vocal = record.view as? AppleMusicLyricsRowView, !staticMode {
                 let oldSpan = occupiedVerticalSpan(forHeight: record.height)
@@ -594,6 +661,17 @@ final class AppleMusicLyricsCanvasView: UIView, UIGestureRecognizerDelegate {
                     isUserScrolling = false
                     scrollVelocity = 0
                     onUserScrollStateChanged?(false)
+                    var syncedInterludeHeight = false
+                    for record in rows {
+                        if let interlude = record.view as? AppleMusicInterludeDotsView,
+                           abs(interlude.computedHeight - record.height) > 0.5 {
+                            record.height = interlude.computedHeight
+                            syncedInterludeHeight = true
+                        }
+                    }
+                    if syncedInterludeHeight {
+                        recalculateVerticalStack()
+                    }
                     recomputeAllTargetPositions(snap: false, previousFocus: nil)
                 }
             }
@@ -624,6 +702,10 @@ final class AppleMusicLyricsCanvasView: UIView, UIGestureRecognizerDelegate {
 
             guard isVisible else {
                 record.currentBlur = 0
+                if let vocal = record.view as? AppleMusicLyricsRowView,
+                   (y + record.height < visibleMinY - 480 || y > visibleMaxY + 480) {
+                    vocal.releaseBlurImagesIfOffscreen()
+                }
                 continue
             }
 

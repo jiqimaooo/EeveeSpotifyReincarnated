@@ -42,7 +42,8 @@ class LyricsFullscreenViewControllerHook: ClassHook<UIViewController> {
         
         let headerView = Ivars<UIView>(target.view).headerView
         
-        if let reportButton = headerView.subviews(matching: "EncoreButton")[1] as? UIButton {
+        let buttons = headerView.subviews(matching: "EncoreButton")
+        if buttons.count > 1, let reportButton = buttons[1] as? UIButton {
             reportButton.isEnabled = false
         }
     }

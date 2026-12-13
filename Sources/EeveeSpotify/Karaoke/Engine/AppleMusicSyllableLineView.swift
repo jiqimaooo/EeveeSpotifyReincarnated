@@ -9,13 +9,47 @@ final class AppleMusicRowBlurCache {
 
     private let ciContext: CIContext
     private let renderQueue = DispatchQueue(label: "com.eevee.karaoke.blur", qos: .userInitiated)
+    private let stateLock = NSLock()
+    private var allowsGPUWork: Bool
 
     private init() {
+        let initialActive: Bool
+        if Thread.isMainThread {
+            initialActive = UIApplication.shared.applicationState != .background
+        } else {
+            initialActive = true
+        }
+        allowsGPUWork = initialActive
+
         if let device = MTLCreateSystemDefaultDevice() {
             ciContext = CIContext(mtlDevice: device, options: [.workingColorSpace: NSNull()])
         } else {
             ciContext = CIContext(options: [.useSoftwareRenderer: false])
         }
+
+        let nc = NotificationCenter.default
+        nc.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: nil) { [weak self] _ in
+            self?.setAllowsGPUWork(false)
+        }
+        nc.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: nil) { [weak self] _ in
+            self?.setAllowsGPUWork(false)
+        }
+        nc.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: nil) { [weak self] _ in
+            self?.setAllowsGPUWork(true)
+        }
+    }
+
+    func canSubmitGPUWork() -> Bool {
+        stateLock.lock()
+        let allowed = allowsGPUWork
+        stateLock.unlock()
+        return allowed
+    }
+
+    private func setAllowsGPUWork(_ allowed: Bool) {
+        stateLock.lock()
+        allowsGPUWork = allowed
+        stateLock.unlock()
     }
 
     func renderDualBlurImages(
@@ -23,20 +57,26 @@ final class AppleMusicRowBlurCache {
         softRadius: CGFloat,
         deepRadius: CGFloat,
         padding: CGFloat,
+        shouldContinue: @escaping () -> Bool = { true },
         completion: @escaping (UIImage?, UIImage?) -> Void
     ) {
-        guard let cgImage = sourceImage.cgImage else {
+        guard canSubmitGPUWork(), let cgImage = sourceImage.cgImage else {
             completion(nil, nil)
             return
         }
         let scale = sourceImage.scale
         let padPx = padding * scale
-        renderQueue.async { [ciContext] in
+        renderQueue.async { [weak self, ciContext] in
+            guard let self, self.canSubmitGPUWork(), shouldContinue() else {
+                DispatchQueue.main.async { completion(nil, nil) }
+                return
+            }
             let ciInput = CIImage(cgImage: cgImage)
             let cropRect = ciInput.extent.insetBy(dx: -padPx, dy: -padPx)
 
             func blur(radius: CGFloat) -> UIImage? {
-                guard let filter = CIFilter(name: "CIGaussianBlur") else { return nil }
+                guard self.canSubmitGPUWork(), shouldContinue(),
+                      let filter = CIFilter(name: "CIGaussianBlur") else { return nil }
                 filter.setValue(ciInput, forKey: kCIInputImageKey)
                 filter.setValue(max(0.8, radius * scale), forKey: kCIInputRadiusKey)
                 guard let output = filter.outputImage,
@@ -1028,6 +1068,8 @@ final class AppleMusicLyricsRowView: UIView {
 
     private var activationBlend: CGFloat = 0
     private var pressScale: CGFloat = 1.0
+    private var pressScaleVelocity: CGFloat = 0
+    private let blurGenerationLock = NSLock()
     private var blurGeneration: UInt64 = 0
     private var hasRequestedBlurImage = false
     private var blurMultiplier: CGFloat = 1.5
@@ -1093,7 +1135,7 @@ final class AppleMusicLyricsRowView: UIView {
         self.isStaticMode = isStaticMode
         self.blurMultiplier = CGFloat(max(0.0, blurMultiplier))
 
-        blurGeneration &+= 1
+        bumpBlurGeneration()
         hasRequestedBlurImage = false
         softBlurImageView.image = nil
         softBlurImageView.isHidden = true
@@ -1352,6 +1394,18 @@ final class AppleMusicLyricsRowView: UIView {
 
         // Match native iOS Apple Music (`--lyric-line-rest-scale: 1`): keep row rest scale steady at 1.0
         // so incoming lines never snap horizontally to the right when focus arrives; only tap feedback scales.
+        if abs(pressScale - 1.0) > 0.0005 || abs(pressScaleVelocity) > 0.0005 {
+            let clampedDt = CGFloat(min(0.05, max(0.001, dt)))
+            let stiffness: CGFloat = 320.0
+            let damping: CGFloat = 24.0
+            let accel = -stiffness * (pressScale - 1.0) - damping * pressScaleVelocity
+            pressScaleVelocity += accel * clampedDt
+            pressScale += pressScaleVelocity * clampedDt
+            if abs(pressScale - 1.0) < 0.0005 && abs(pressScaleVelocity) < 0.005 {
+                pressScale = 1.0
+                pressScaleVelocity = 0
+            }
+        }
         let anchorX: CGFloat = {
             if let line = lineDto, line.isOppositeAligned {
                 return trackIsRTL ? 0.0 : 1.0
@@ -1383,19 +1437,39 @@ final class AppleMusicLyricsRowView: UIView {
 
     func pulseTapFeedback() {
         pressScale = 0.96
-        UIView.animate(
-            withDuration: 0.32,
-            delay: 0,
-            usingSpringWithDamping: 0.65,
-            initialSpringVelocity: 0.4,
-            options: [.allowUserInteraction]
-        ) {
-            self.pressScale = 1.0
+        pressScaleVelocity = 0.35
+    }
+
+    func releaseBlurImagesIfOffscreen() {
+        guard hasRequestedBlurImage || softBlurImageView.image != nil || deepBlurImageView.image != nil else {
+            return
         }
+        bumpBlurGeneration()
+        hasRequestedBlurImage = false
+        softBlurImageView.image = nil
+        deepBlurImageView.image = nil
+        softBlurImageView.isHidden = true
+        deepBlurImageView.isHidden = true
+        softBlurImageView.alpha = 0
+        deepBlurImageView.alpha = 0
+    }
+
+    private func bumpBlurGeneration() {
+        blurGenerationLock.lock()
+        blurGeneration &+= 1
+        blurGenerationLock.unlock()
+    }
+
+    private func currentBlurGeneration() -> UInt64 {
+        blurGenerationLock.lock()
+        let gen = blurGeneration
+        blurGenerationLock.unlock()
+        return gen
     }
 
     private func requestBlurredImagesIfNeeded() {
         guard !hasRequestedBlurImage else { return }
+        guard AppleMusicRowBlurCache.shared.canSubmitGPUWork() else { return }
         let bleed = leadCanvas.drawBleedInset
         let size = CGSize(
             width: leadCanvas.bounds.width - bleed * 2,
@@ -1403,17 +1477,29 @@ final class AppleMusicLyricsRowView: UIView {
         )
         guard size.width > 10, size.height > 10 else { return }
         hasRequestedBlurImage = true
-        let gen = blurGeneration
-        guard let snapshot = leadCanvas.renderTransparentSnapshot(size: size) else { return }
+        let gen = currentBlurGeneration()
+        guard let snapshot = leadCanvas.renderTransparentSnapshot(size: size) else {
+            hasRequestedBlurImage = false
+            return
+        }
         AppleMusicRowBlurCache.shared.renderDualBlurImages(
             from: snapshot,
             softRadius: softBlurRadius,
             deepRadius: deepBlurRadius,
-            padding: blurPadding
+            padding: blurPadding,
+            shouldContinue: { [weak self] in
+                guard let self else { return false }
+                return self.currentBlurGeneration() == gen
+            }
         ) { [weak self] soft, deep in
-            guard let self, self.blurGeneration == gen else { return }
-            self.softBlurImageView.image = soft
-            self.deepBlurImageView.image = deep
+            guard let self, self.currentBlurGeneration() == gen else { return }
+            if let soft, let deep {
+                self.softBlurImageView.image = soft
+                self.deepBlurImageView.image = deep
+            } else {
+                // Allow retry once the app returns to the foreground.
+                self.hasRequestedBlurImage = false
+            }
         }
     }
 

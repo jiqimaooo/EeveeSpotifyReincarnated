@@ -83,6 +83,7 @@ final class AppleMusicAlbumArtProvider {
 
         let retryDelays: [TimeInterval] = [0.22, 0.55, 1.05, 1.8]
         let trackIdForRequest = currentTrackId
+        let baselineSignature = lastArtworkSignature
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let image = AlbumArtLocator.currentAlbumArt()
             let signature = image.map { Self.quickImageSignature($0) } ?? 0
@@ -90,7 +91,7 @@ final class AppleMusicAlbumArtProvider {
             let shouldRetry: Bool = {
                 guard attempt < retryDelays.count else { return false }
                 if image == nil { return true }
-                if expectDifferentImage && signature == (self?.lastArtworkSignature ?? 0) {
+                if expectDifferentImage && signature == baselineSignature {
                     return true
                 }
                 return false

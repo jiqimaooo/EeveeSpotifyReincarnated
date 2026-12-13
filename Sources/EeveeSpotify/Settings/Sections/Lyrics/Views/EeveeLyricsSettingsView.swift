@@ -27,7 +27,10 @@ struct EeveeLyricsSettingsView: View {
         }
         .eeveeSettingsStyle()
         .animation(.default, value: viewModel.animationValues)
-        .onChange(of: karaokeOptions) { UserDefaults.karaokeOptions = $0 }
+        .onChange(of: karaokeOptions) { options in
+            UserDefaults.karaokeOptions = options
+            KaraokeLyricsStore.shared.notify()
+        }
         .onChange(of: spicyLyricsApiKey) { UserDefaults.spicyLyricsApiKey = $0 }
     }
 

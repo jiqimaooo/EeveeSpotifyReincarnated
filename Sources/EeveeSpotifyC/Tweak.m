@@ -24,6 +24,13 @@ void EeveeSBInvokeSeekDouble(id target, SEL selector, double argument) {
     (void)fn(target, selector, argument);
 }
 
+void EeveeSBInvokeSeekInteger(id target, SEL selector, long long argument) {
+    if (!target || !selector) return;
+    typedef id (*SeekIntFn)(id, SEL, long long);
+    SeekIntFn fn = (SeekIntFn)objc_msgSend;
+    (void)fn(target, selector, argument);
+}
+
 BOOL EeveeInvokeSeekEsperanto(id target, double positionSeconds) {
     if (!target) return NO;
     // Verified on Spotify 9.2.6: -[SPTEsperantoPlayer seekTo:] forwards to

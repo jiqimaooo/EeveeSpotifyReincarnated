@@ -4,14 +4,21 @@ import UIKit
 import ObjectiveC.runtime
 
 private let karaokeObserverLock = NSLock()
-private var registeredPlayerObjectIDs = Set<ObjectIdentifier>()
+private var karaokeObserverTagKey: UInt8 = 0
 private let karaokeObserver = EeveeKaraokeObserver()
 
-private func registerKaraokeObserverIfNeeded(on observable: AnyObject) {
-    let identifier = ObjectIdentifier(observable)
+private func markObserverRegistered(on object: AnyObject) -> Bool {
     karaokeObserverLock.lock()
-    let inserted = registeredPlayerObjectIDs.insert(identifier).inserted
-    karaokeObserverLock.unlock()
+    defer { karaokeObserverLock.unlock() }
+    if objc_getAssociatedObject(object, &karaokeObserverTagKey) != nil {
+        return false
+    }
+    objc_setAssociatedObject(object, &karaokeObserverTagKey, NSNumber(value: true), .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+    return true
+}
+
+private func registerKaraokeObserverIfNeeded(on observable: AnyObject) {
+    let inserted = markObserverRegistered(on: observable)
 
     KaraokePlaybackTracker.shared.registerEsperantoPlayer(observable)
     guard inserted else { return }
@@ -65,11 +72,7 @@ class KaraokePlayerServiceObserverHook: ClassHook<NSObject> {
 
     func addPlayerObserver(_ observer: AnyObject) {
         orig.addPlayerObserver(observer)
-        let id = ObjectIdentifier(target)
-        karaokeObserverLock.lock()
-        let inserted = registeredPlayerObjectIDs.insert(id).inserted
-        karaokeObserverLock.unlock()
-        if inserted {
+        if markObserverRegistered(on: target) {
             writeDebugLog("[Karaoke] registering playback observer on service")
             orig.addPlayerObserver(karaokeObserver)
         }
@@ -86,8 +89,14 @@ class KaraokeStateObservableProbeHook: ClassHook<NSObject> {
 
     func provideStateObservable() -> AnyObject {
         let observable = orig.provideStateObservable()
-        if !didDumpStateObservable {
+        let shouldDump: Bool = {
+            karaokeObserverLock.lock()
+            defer { karaokeObserverLock.unlock() }
+            if didDumpStateObservable { return false }
             didDumpStateObservable = true
+            return true
+        }()
+        if shouldDump {
             karaokeDumpClassMethods("stateObservable", of: observable)
         }
         registerKaraokeObserverIfNeeded(on: observable)
