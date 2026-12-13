@@ -334,8 +334,16 @@ precondition(nativeEmpty == nil, "whitespace-only native lyrics must be ignored"
 
 // 9. Human-curated bilingual translation policy, LRC/TTML parsing, and anti-drift alignment.
 precondition(AppleMusicTranslationLanguagePolicy.preferredTargetLanguage(preferredLanguages: ["zh-Hans-CN"]) == .simplifiedChinese)
+precondition(AppleMusicTranslationLanguagePolicy.preferredTargetLanguage(preferredLanguages: ["zh-Hans-HK"]) == .simplifiedChinese, "Simplified script must override HK/TW region")
+precondition(AppleMusicTranslationLanguagePolicy.preferredTargetLanguage(preferredLanguages: ["zh-Hans-TW"]) == .simplifiedChinese, "Simplified script must override TW region")
 precondition(AppleMusicTranslationLanguagePolicy.preferredTargetLanguage(preferredLanguages: ["zh-Hant-TW"]) == .traditionalChinese)
+precondition(AppleMusicTranslationLanguagePolicy.preferredTargetLanguage(preferredLanguages: ["zh-HK"]) == .traditionalChinese)
 precondition(AppleMusicTranslationLanguagePolicy.preferredTargetLanguage(preferredLanguages: ["en-US"]) == .other("en"))
+let convertedToSimplified = AppleMusicTranslationLanguagePolicy.convertChineseScriptIfNeeded(
+    "\u{9019}\u{662F}\u{7E41}\u{9AD4}\u{6B4C}\u{8A5E}\u{8B6F}\u{6587}",
+    target: .simplifiedChinese
+)
+precondition(convertedToSimplified == "\u{8FD9}\u{662F}\u{7E41}\u{4F53}\u{6B4C}\u{8BCD}\u{8BD1}\u{6587}", "Traditional source must convert to Simplified for zh-Hans users")
 
 let zhLyricsLines = [
     KaraokeLineDto(syllables: [KaraokeSyllableDto(text: "\u{6625}\u{98CE}\u{5341}\u{91CC}\u{4E0D}\u{5982}\u{4F60}", startMs: 1000, endMs: 4000, isPartOfWord: false)], startMs: 1000, endMs: 4000),

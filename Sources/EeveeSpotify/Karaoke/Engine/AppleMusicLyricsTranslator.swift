@@ -58,6 +58,10 @@ enum AppleMusicTranslationLanguagePolicy {
             return .simplifiedChinese
         }
         if first.hasPrefix("zh") {
+            // Explicit script subtag always takes precedence over region (e.g. zh-Hans-HK / zh-Hans-TW is Simplified).
+            if first.contains("hans") {
+                return .simplifiedChinese
+            }
             if first.contains("hant") || first.contains("-tw") || first.contains("-hk") || first.contains("-mo") {
                 return .traditionalChinese
             }
@@ -131,10 +135,18 @@ enum AppleMusicTranslationLanguagePolicy {
     }
 
     static func convertChineseScriptIfNeeded(_ text: String, target: TargetLocaleKind) -> String {
-        guard target == .traditionalChinese else { return text }
-        let mutable = NSMutableString(string: text)
-        CFStringTransform(mutable, nil, "Hans-Hant" as CFString, false)
-        return mutable as String
+        switch target {
+        case .traditionalChinese:
+            let mutable = NSMutableString(string: text)
+            CFStringTransform(mutable, nil, "Hans-Hant" as CFString, false)
+            return mutable as String
+        case .simplifiedChinese:
+            let mutable = NSMutableString(string: text)
+            CFStringTransform(mutable, nil, "Hant-Hans" as CFString, false)
+            return mutable as String
+        case .other:
+            return text
+        }
     }
 
     static func lyricsFingerprint(for lines: [KaraokeLineDto]) -> String {
@@ -433,6 +445,14 @@ enum AppleMusicBilingualParser {
                 if let exact = candidates.first(where: { $0.lang == targetCode }) {
                     return exact.text
                 }
+                if preferredTarget == .simplifiedChinese,
+                   let cn = candidates.first(where: { $0.lang == "zh-cn" || $0.lang.hasPrefix("zh-hans") }) {
+                    return cn.text
+                }
+                if preferredTarget == .traditionalChinese,
+                   let tw = candidates.first(where: { $0.lang == "zh-tw" || $0.lang == "zh-hk" || $0.lang.hasPrefix("zh-hant") }) {
+                    return tw.text
+                }
                 if let anyZh = candidates.first(where: { $0.lang.hasPrefix("zh") }) {
                     return anyZh.text
                 }
@@ -705,10 +725,26 @@ final class AppleMusicLyricsTranslator {
         if let disk = loadFromDisk(trackId: trackId),
            disk.lyricsFingerprint == fingerprint,
            disk.targetLanguage == target.code {
+            let normalizedPayload: KaraokeTranslationPayload
+            if target.isChinese {
+                let converted = disk.lineTranslations.mapValues {
+                    AppleMusicTranslationLanguagePolicy.convertChineseScriptIfNeeded($0, target: target)
+                }
+                normalizedPayload = KaraokeTranslationPayload(
+                    trackId: disk.trackId,
+                    lyricsFingerprint: disk.lyricsFingerprint,
+                    targetLanguage: disk.targetLanguage,
+                    sourceName: disk.sourceName,
+                    lineTranslations: converted,
+                    cachedAt: disk.cachedAt
+                )
+            } else {
+                normalizedPayload = disk
+            }
             stateLock.lock()
-            memoryCache[key] = disk
+            memoryCache[key] = normalizedPayload
             stateLock.unlock()
-            return .available(disk)
+            return .available(normalizedPayload)
         }
         if let negStamp, Date().timeIntervalSince1970 - negStamp < Self.negativeCacheTTL {
             return .unavailable
