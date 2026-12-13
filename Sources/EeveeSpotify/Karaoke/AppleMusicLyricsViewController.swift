@@ -14,13 +14,12 @@ final class AppleMusicLyricsViewController: UIViewController {
 
     private let translateButtonContainer = UIView()
     private let translateGlassView = UIVisualEffectView(effect: nil)
-    private let translateLegacyActiveOverlay = UIView()
     private let translateButton = UIButton(type: .custom)
     private let translateSpinner = UIActivityIndicatorView(style: .medium)
     private let translateToastView = UIVisualEffectView(effect: nil)
     private let translateToastLabel = UILabel()
     private let translateFeedback = UIImpactFeedbackGenerator(style: .light)
-    private var lastAppliedGlassActiveState: Bool?
+    private var lastAppliedButtonActiveState: Bool?
 
     private let albumArtProvider = AppleMusicAlbumArtProvider()
 
@@ -184,7 +183,6 @@ final class AppleMusicLyricsViewController: UIViewController {
         } else {
             translateGlassView.layer.cornerRadius = btnSize * 0.5
         }
-        translateLegacyActiveOverlay.frame = translateGlassView.contentView.bounds
         translateButton.frame = translateGlassView.contentView.bounds
         translateSpinner.center = CGPoint(x: btnSize * 0.5, y: btnSize * 0.5)
         translateButtonContainer.transform = savedTransform
@@ -238,32 +236,7 @@ final class AppleMusicLyricsViewController: UIViewController {
         }
         translateButtonContainer.addSubview(translateGlassView)
 
-        translateLegacyActiveOverlay.backgroundColor = UIColor.white.withAlphaComponent(0.22)
-        translateLegacyActiveOverlay.alpha = 0
-        translateLegacyActiveOverlay.isUserInteractionEnabled = false
-        if #available(iOS 26.0, *) {
-            translateLegacyActiveOverlay.isHidden = true
-        }
-        translateGlassView.contentView.addSubview(translateLegacyActiveOverlay)
-
-        let targetLang = AppleMusicTranslationLanguagePolicy.preferredTargetLanguage()
-        switch targetLang {
-        case .simplifiedChinese:
-            translateButton.setTitle("\u{8BD1}", for: .normal)
-            translateButton.titleLabel?.font = .systemFont(ofSize: 16.5, weight: .semibold)
-        case .traditionalChinese:
-            translateButton.setTitle("\u{8B6F}", for: .normal)
-            translateButton.titleLabel?.font = .systemFont(ofSize: 16.5, weight: .semibold)
-        case .other:
-            let symbolCfg = UIImage.SymbolConfiguration(pointSize: 16, weight: .semibold)
-            let img = UIImage(systemName: "translate", withConfiguration: symbolCfg)
-                ?? UIImage(systemName: "character.bubble", withConfiguration: symbolCfg)
-            translateButton.setImage(img, for: .normal)
-        }
-        translateButton.titleLabel?.layer.shadowColor = UIColor.white.cgColor
-        translateButton.titleLabel?.layer.shadowOffset = .zero
-        translateButton.titleLabel?.layer.shadowRadius = 4
-        translateButton.titleLabel?.layer.shadowOpacity = 0
+        translateButton.titleLabel?.font = .systemFont(ofSize: 16.5, weight: .semibold)
         translateButton.addTarget(self, action: #selector(handleTranslateButtonTouchDown), for: .touchDown)
         translateButton.addTarget(self, action: #selector(handleTranslateButtonTouchCancel), for: [.touchUpOutside, .touchCancel, .touchDragExit])
         translateButton.addTarget(self, action: #selector(handleTranslateButtonTap), for: .touchUpInside)
@@ -751,35 +724,55 @@ final class AppleMusicLyricsViewController: UIViewController {
         } else {
             translateSpinner.stopAnimating()
         }
-        translateSpinner.color = UIColor.white.withAlphaComponent(isActiveVisual ? 1.0 : 0.85)
+        translateSpinner.color = UIColor.white.withAlphaComponent(0.92)
 
-        let apply = {
-            if #available(iOS 26.0, *) {
-                if self.lastAppliedGlassActiveState != isActiveVisual {
-                    self.lastAppliedGlassActiveState = isActiveVisual
-                    let effect = UIGlassEffect(style: .clear)
-                    effect.isInteractive = true
-                    effect.tintColor = isActiveVisual ? UIColor.white.withAlphaComponent(0.24) : nil
-                    self.translateGlassView.effect = effect
-                }
-            } else {
-                self.translateLegacyActiveOverlay.alpha = isActiveVisual ? 1.0 : 0.0
-                self.translateGlassView.layer.borderColor = UIColor.white
-                    .withAlphaComponent(isActiveVisual ? 0.42 : 0.22)
-                    .cgColor
+        let applyGlyph = {
+            let targetLang = AppleMusicTranslationLanguagePolicy.preferredTargetLanguage()
+            switch targetLang {
+            case .simplifiedChinese:
+                self.translateButton.setImage(nil, for: .normal)
+                self.translateButton.setTitle(isActiveVisual ? "\u{539F}" : "\u{8BD1}", for: .normal)
+            case .traditionalChinese:
+                self.translateButton.setImage(nil, for: .normal)
+                self.translateButton.setTitle(isActiveVisual ? "\u{539F}" : "\u{8B6F}", for: .normal)
+            case .other:
+                self.translateButton.setTitle(nil, for: .normal)
+                let symbolCfg = UIImage.SymbolConfiguration(pointSize: 16, weight: .semibold)
+                let primaryName = isActiveVisual ? "character.bubble.fill" : "translate"
+                let fallbackName = isActiveVisual ? "textformat" : "character.bubble"
+                let img = UIImage(systemName: primaryName, withConfiguration: symbolCfg)
+                    ?? UIImage(systemName: fallbackName, withConfiguration: symbolCfg)
+                self.translateButton.setImage(img, for: .normal)
             }
-
-            self.translateButton.alpha = isLoading ? 0.0 : 1.0
-            let fg = UIColor.white.withAlphaComponent(isActiveVisual ? 1.0 : 0.76)
+            let fg = UIColor.white.withAlphaComponent(isActiveVisual ? 0.96 : 0.88)
             self.translateButton.setTitleColor(fg, for: .normal)
             self.translateButton.tintColor = fg
-            self.translateButton.titleLabel?.layer.shadowOpacity = isActiveVisual ? 0.45 : 0.0
         }
 
-        if animated {
-            UIView.animate(withDuration: 0.22, delay: 0, options: [.allowUserInteraction, .beginFromCurrentState], animations: apply)
+        let stateChanged = (lastAppliedButtonActiveState != isActiveVisual)
+        lastAppliedButtonActiveState = isActiveVisual
+
+        if animated && stateChanged {
+            UIView.transition(
+                with: translateButton,
+                duration: 0.18,
+                options: [.transitionCrossDissolve, .allowUserInteraction],
+                animations: applyGlyph
+            )
         } else {
-            apply()
+            UIView.performWithoutAnimation {
+                applyGlyph()
+                self.translateButton.layoutIfNeeded()
+            }
+        }
+
+        let applyAlpha = {
+            self.translateButton.alpha = isLoading ? 0.0 : 1.0
+        }
+        if animated {
+            UIView.animate(withDuration: 0.18, delay: 0, options: [.allowUserInteraction, .beginFromCurrentState], animations: applyAlpha)
+        } else {
+            applyAlpha()
         }
     }
 
