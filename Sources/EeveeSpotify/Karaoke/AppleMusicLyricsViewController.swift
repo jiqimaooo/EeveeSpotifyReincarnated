@@ -11,15 +11,33 @@ final class AppleMusicLyricsViewController: UIViewController {
     private let grabberView = UIView()
     private let loadingIndicator = UIActivityIndicatorView(style: .medium)
 
+    private let translateButtonContainer = UIView()
+    private let translateCircleClip = UIView()
+    private let translateBlurView = UIVisualEffectView(effect: UIBlurEffect(style: .systemUltraThinMaterialDark))
+    private let translateActiveFillView = UIView()
+    private let translateButton = UIButton(type: .custom)
+    private let translateSpinner = UIActivityIndicatorView(style: .medium)
+    private let translateToastContainer = UIView()
+    private let translateToastBlur = UIVisualEffectView(effect: UIBlurEffect(style: .systemUltraThinMaterialDark))
+    private let translateToastLabel = UILabel()
+    private let translateFeedback = UIImpactFeedbackGenerator(style: .light)
+
     private let albumArtProvider = AppleMusicAlbumArtProvider()
 
     private var currentTrackId: String?
     private var currentLyrics: KaraokeLyricsDto?
     private var options: KaraokeOptions = UserDefaults.karaokeOptions
+    private var isTranslationEnabled: Bool = UserDefaults.karaokeOptions.showTranslation
+    private var translationStatus: KaraokeTranslationStatus = .idle
+    private var isTranslateButtonVisible = false
+    private var pendingUnavailableToast = false
 
     private var observers: [NSObjectProtocol] = []
     private var missingLyricsRetries = 0
     private var retryWorkItem: DispatchWorkItem?
+    private var metadataRetryWorkItem: DispatchWorkItem?
+    private var hideTranslateButtonWorkItem: DispatchWorkItem?
+    private var toastWorkItem: DispatchWorkItem?
     private var isDismissing = false
     private var hasAppeared = false
     private var pendingAutoDismiss = false
@@ -58,6 +76,7 @@ final class AppleMusicLyricsViewController: UIViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         options = UserDefaults.karaokeOptions
+        isTranslationEnabled = options.showTranslation
 
         view.backgroundColor = .clear
         setupHierarchy()
@@ -79,8 +98,10 @@ final class AppleMusicLyricsViewController: UIViewController {
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         options = UserDefaults.karaokeOptions
+        isTranslationEnabled = options.showTranslation
         backgroundView.setBackgroundStyle(options.backgroundStyle)
         canvasView.setOptions(options, showPronunciation: false)
+        updateTranslateButtonAppearance()
         backgroundView.setActive(true)
         // Lay out immediately before the presentation transition starts so frame 0 has exact line spacing.
         view.layoutIfNeeded()
@@ -147,6 +168,24 @@ final class AppleMusicLyricsViewController: UIViewController {
         canvasView.updateViewportBoundsChanged(snap: !hasAppeared)
 
         loadingIndicator.center = CGPoint(x: view.bounds.midX, y: view.bounds.midY)
+
+        let btnSize: CGFloat = 44
+        let trailingMargin: CGFloat = 20
+        let bottomMargin: CGFloat = max(20, safeBottom + 12)
+        let btnX = view.bounds.width - trailingMargin - btnSize
+        let btnY = view.bounds.height - bottomMargin - btnSize
+
+        let savedTransform = translateButtonContainer.transform
+        translateButtonContainer.transform = .identity
+        translateButtonContainer.frame = CGRect(x: btnX, y: btnY, width: btnSize, height: btnSize)
+        translateCircleClip.frame = translateButtonContainer.bounds
+        translateBlurView.frame = translateCircleClip.bounds
+        translateActiveFillView.frame = translateCircleClip.bounds
+        translateButton.frame = translateCircleClip.bounds
+        translateSpinner.center = CGPoint(x: btnSize * 0.5, y: btnSize * 0.5)
+        translateButtonContainer.transform = savedTransform
+
+        layoutTranslateToast()
     }
 
     // MARK: - Setup
@@ -165,6 +204,90 @@ final class AppleMusicLyricsViewController: UIViewController {
         loadingIndicator.color = UIColor.white.withAlphaComponent(0.75)
         loadingIndicator.hidesWhenStopped = true
         view.addSubview(loadingIndicator)
+
+        setupTranslateControls()
+    }
+
+    private func setupTranslateControls() {
+        translateButtonContainer.backgroundColor = .clear
+        translateButtonContainer.layer.shadowColor = UIColor.black.cgColor
+        translateButtonContainer.layer.shadowOpacity = 0.24
+        translateButtonContainer.layer.shadowRadius = 10
+        translateButtonContainer.layer.shadowOffset = CGSize(width: 0, height: 4)
+        translateButtonContainer.alpha = 0
+        translateButtonContainer.isUserInteractionEnabled = false
+        view.addSubview(translateButtonContainer)
+
+        translateCircleClip.backgroundColor = .clear
+        translateCircleClip.layer.cornerRadius = 22
+        translateCircleClip.layer.masksToBounds = true
+        translateCircleClip.layer.borderWidth = 0.5
+        translateCircleClip.layer.borderColor = UIColor.white.withAlphaComponent(0.24).cgColor
+        translateButtonContainer.addSubview(translateCircleClip)
+
+        translateBlurView.isUserInteractionEnabled = false
+        translateCircleClip.addSubview(translateBlurView)
+
+        translateActiveFillView.backgroundColor = UIColor.white.withAlphaComponent(0.92)
+        translateActiveFillView.alpha = 0
+        translateActiveFillView.isUserInteractionEnabled = false
+        translateCircleClip.addSubview(translateActiveFillView)
+
+        let targetLang = AppleMusicTranslationLanguagePolicy.preferredTargetLanguage()
+        switch targetLang {
+        case .simplifiedChinese:
+            translateButton.setTitle("\u{8BD1}", for: .normal)
+            translateButton.titleLabel?.font = .systemFont(ofSize: 17, weight: .semibold)
+        case .traditionalChinese:
+            translateButton.setTitle("\u{8B6F}", for: .normal)
+            translateButton.titleLabel?.font = .systemFont(ofSize: 17, weight: .semibold)
+        case .other:
+            let symbolCfg = UIImage.SymbolConfiguration(pointSize: 16, weight: .semibold)
+            let img = UIImage(systemName: "translate", withConfiguration: symbolCfg)
+                ?? UIImage(systemName: "character.bubble", withConfiguration: symbolCfg)
+            translateButton.setImage(img, for: .normal)
+        }
+        translateButton.addTarget(self, action: #selector(handleTranslateButtonTouchDown), for: .touchDown)
+        translateButton.addTarget(self, action: #selector(handleTranslateButtonTouchCancel), for: [.touchUpOutside, .touchCancel, .touchDragExit])
+        translateButton.addTarget(self, action: #selector(handleTranslateButtonTap), for: .touchUpInside)
+        translateCircleClip.addSubview(translateButton)
+
+        translateSpinner.color = UIColor.white.withAlphaComponent(0.90)
+        translateSpinner.transform = CGAffineTransform(scaleX: 0.80, y: 0.80)
+        translateSpinner.hidesWhenStopped = true
+        translateSpinner.isUserInteractionEnabled = false
+        translateCircleClip.addSubview(translateSpinner)
+
+        translateToastContainer.backgroundColor = .clear
+        translateToastContainer.layer.cornerRadius = 16
+        translateToastContainer.layer.masksToBounds = true
+        translateToastContainer.layer.borderWidth = 0.5
+        translateToastContainer.layer.borderColor = UIColor.white.withAlphaComponent(0.18).cgColor
+        translateToastContainer.alpha = 0
+        translateToastContainer.isUserInteractionEnabled = false
+        view.addSubview(translateToastContainer)
+
+        translateToastContainer.addSubview(translateToastBlur)
+
+        translateToastLabel.font = .systemFont(ofSize: 13, weight: .medium)
+        translateToastLabel.textColor = UIColor.white.withAlphaComponent(0.92)
+        translateToastLabel.textAlignment = .center
+        translateToastLabel.numberOfLines = 1
+        translateToastContainer.addSubview(translateToastLabel)
+
+        updateTranslateButtonAppearance()
+    }
+
+    private func layoutTranslateToast() {
+        let text = translateToastLabel.text ?? ""
+        let fit = translateToastLabel.sizeThatFits(CGSize(width: max(120, view.bounds.width - 104), height: 32))
+        let toastW = text.isEmpty ? 0 : min(view.bounds.width - 92, ceil(fit.width) + 24)
+        let toastH: CGFloat = 32
+        let toastX = max(16, translateButtonContainer.frame.minX - 10 - toastW)
+        let toastY = translateButtonContainer.frame.midY - toastH * 0.5
+        translateToastContainer.frame = CGRect(x: toastX, y: toastY, width: toastW, height: toastH)
+        translateToastBlur.frame = translateToastContainer.bounds
+        translateToastLabel.frame = translateToastContainer.bounds.insetBy(dx: 12, dy: 0)
     }
 
     private func wireCallbacks() {
@@ -174,6 +297,20 @@ final class AppleMusicLyricsViewController: UIViewController {
 
         canvasView.onSeekToMs = { ms in
             KaraokePlaybackController.shared.seek(toMs: ms)
+        }
+
+        canvasView.onTapEmptySpace = { [weak self] in
+            self?.handleEmptySpaceTap()
+        }
+
+        canvasView.shouldInterceptBottomRightRevealTap = { [weak self] in
+            guard let self else { return false }
+            return !self.isTranslateButtonVisible && self.canShowTranslateControl
+        }
+
+        canvasView.onUserScrollStateChanged = { [weak self] isScrolling in
+            guard let self, isScrolling, self.isTranslateButtonVisible else { return }
+            self.scheduleHideTranslateButton(after: 3.5)
         }
     }
 
@@ -248,6 +385,12 @@ final class AppleMusicLyricsViewController: UIViewController {
     private func stopTimersAndObservers() {
         retryWorkItem?.cancel()
         retryWorkItem = nil
+        metadataRetryWorkItem?.cancel()
+        metadataRetryWorkItem = nil
+        hideTranslateButtonWorkItem?.cancel()
+        hideTranslateButtonWorkItem = nil
+        toastWorkItem?.cancel()
+        toastWorkItem = nil
         canvasView.stopDisplayLink()
         for observer in observers {
             NotificationCenter.default.removeObserver(observer)
@@ -257,6 +400,7 @@ final class AppleMusicLyricsViewController: UIViewController {
 
     private func refreshPlaybackState() {
         backgroundView.setPlaying(KaraokePlaybackTracker.shared.isPlaying())
+        retryTranslationIfMetadataArrived()
     }
 
     private func syncTrackAndLyricsIfNeeded() {
@@ -327,11 +471,300 @@ final class AppleMusicLyricsViewController: UIViewController {
 
     private func applyLyrics(_ lyrics: KaraokeLyricsDto?) {
         currentLyrics = lyrics
+        metadataRetryWorkItem?.cancel()
+        metadataRetryWorkItem = nil
+        pendingUnavailableToast = false
+
         if lyrics != nil {
             loadingIndicator.stopAnimating()
         }
         canvasView.setOptions(options, showPronunciation: false)
         canvasView.setLyrics(lyrics)
+
+        guard let lyrics, let trackId = currentTrackId, !lyrics.lines.isEmpty else {
+            translationStatus = .idle
+            setTranslateButtonVisible(false, animated: false)
+            updateTranslateButtonAppearance()
+            return
+        }
+
+        let cached = AppleMusicLyricsTranslator.shared.cachedStatus(trackId: trackId, lyrics: lyrics)
+        translationStatus = cached
+        switch cached {
+        case .sameLanguage:
+            canvasView.updateTranslations([:], showTranslation: false, animated: false)
+            setTranslateButtonVisible(false, animated: false)
+        case .available(let payload):
+            canvasView.updateTranslations(payload.lineTranslations, showTranslation: isTranslationEnabled, animated: false)
+            presentTranslateButtonTemporarily(duration: 3.2)
+        case .unavailable:
+            canvasView.updateTranslations([:], showTranslation: false, animated: false)
+            setTranslateButtonVisible(false, animated: false)
+        case .idle, .loading:
+            setTranslateButtonVisible(false, animated: false)
+            startTranslationFetch(trackId: trackId, lyrics: lyrics)
+        }
+        updateTranslateButtonAppearance()
+    }
+
+    // MARK: - Human-Curated Bilingual Translation
+
+    private var canShowTranslateControl: Bool {
+        guard currentLyrics != nil, currentTrackId != nil else { return false }
+        if case .sameLanguage = translationStatus { return false }
+        return true
+    }
+
+    private func startTranslationFetch(trackId: String, lyrics: KaraokeLyricsDto) {
+        let snap = KaraokePlaybackTracker.shared.snapshot()
+        let matchesCurrentTrack = (snap.trackId == nil || snap.trackId == trackId)
+        let title = matchesCurrentTrack ? snap.trackTitle : ""
+        let artist = matchesCurrentTrack ? snap.artistName : ""
+        let durationMs = matchesCurrentTrack ? snap.durationMs : 0
+
+        translationStatus = .loading
+        updateTranslateButtonAppearance()
+
+        AppleMusicLyricsTranslator.shared.fetchTranslations(
+            trackId: trackId,
+            title: title,
+            artist: artist,
+            durationMs: durationMs,
+            lyrics: lyrics
+        ) { [weak self] status in
+            guard let self, self.currentTrackId == trackId, self.currentLyrics == lyrics else { return }
+            self.translationStatus = status
+            self.updateTranslateButtonAppearance()
+
+            switch status {
+            case .available(let payload):
+                self.pendingUnavailableToast = false
+                self.canvasView.updateTranslations(
+                    payload.lineTranslations,
+                    showTranslation: self.isTranslationEnabled,
+                    animated: true
+                )
+                self.presentTranslateButtonTemporarily(duration: 3.2)
+            case .sameLanguage:
+                self.pendingUnavailableToast = false
+                self.setTranslateButtonVisible(false, animated: true)
+            case .idle:
+                // Track metadata was not yet populated by player observer; retry briefly.
+                self.scheduleMetadataTranslationRetry(trackId: trackId)
+            case .unavailable:
+                if self.pendingUnavailableToast {
+                    self.pendingUnavailableToast = false
+                    self.showTranslateToast("karaoke_translation_unavailable".localized)
+                }
+            case .loading:
+                break
+            }
+        }
+    }
+
+    private func retryTranslationIfMetadataArrived() {
+        guard case .idle = translationStatus,
+              let trackId = currentTrackId,
+              let lyrics = currentLyrics else { return }
+        let snap = KaraokePlaybackTracker.shared.snapshot()
+        let matches = (snap.trackId == nil || snap.trackId == trackId)
+        guard matches, !snap.trackTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        metadataRetryWorkItem?.cancel()
+        metadataRetryWorkItem = nil
+        startTranslationFetch(trackId: trackId, lyrics: lyrics)
+    }
+
+    private func scheduleMetadataTranslationRetry(trackId: String) {
+        metadataRetryWorkItem?.cancel()
+        let item = DispatchWorkItem { [weak self] in
+            guard let self, self.currentTrackId == trackId,
+                  case .idle = self.translationStatus,
+                  let lyrics = self.currentLyrics else { return }
+            let snap = KaraokePlaybackTracker.shared.snapshot()
+            let matches = (snap.trackId == nil || snap.trackId == trackId)
+            if matches, !snap.trackTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                self.startTranslationFetch(trackId: trackId, lyrics: lyrics)
+            }
+        }
+        metadataRetryWorkItem = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.75, execute: item)
+    }
+
+    private func handleEmptySpaceTap() {
+        guard canShowTranslateControl else { return }
+        if isTranslateButtonVisible {
+            setTranslateButtonVisible(false, animated: true)
+        } else {
+            presentTranslateButtonTemporarily(duration: 3.5)
+        }
+    }
+
+    @objc private func handleTranslateButtonTouchDown() {
+        UIView.animate(withDuration: 0.12, delay: 0, options: [.allowUserInteraction, .curveEaseOut]) {
+            self.translateButtonContainer.transform = CGAffineTransform(scaleX: 0.90, y: 0.90)
+        }
+    }
+
+    @objc private func handleTranslateButtonTouchCancel() {
+        UIView.animate(
+            withDuration: 0.24,
+            delay: 0,
+            usingSpringWithDamping: 0.72,
+            initialSpringVelocity: 0.4,
+            options: [.allowUserInteraction]
+        ) {
+            self.translateButtonContainer.transform = .identity
+        }
+    }
+
+    @objc private func handleTranslateButtonTap() {
+        handleTranslateButtonTouchCancel()
+        translateFeedback.impactOccurred()
+        scheduleHideTranslateButton(after: 3.5)
+
+        switch translationStatus {
+        case .available(let payload):
+            isTranslationEnabled.toggle()
+            persistTranslationPreference(isTranslationEnabled)
+            updateTranslateButtonAppearance(animated: true)
+            canvasView.updateTranslations(
+                payload.lineTranslations,
+                showTranslation: isTranslationEnabled,
+                animated: true
+            )
+        case .loading:
+            isTranslationEnabled.toggle()
+            persistTranslationPreference(isTranslationEnabled)
+            pendingUnavailableToast = isTranslationEnabled
+            updateTranslateButtonAppearance(animated: true)
+        case .idle:
+            isTranslationEnabled = true
+            persistTranslationPreference(true)
+            pendingUnavailableToast = true
+            if let trackId = currentTrackId, let lyrics = currentLyrics {
+                startTranslationFetch(trackId: trackId, lyrics: lyrics)
+            }
+        case .unavailable:
+            showTranslateToast("karaoke_translation_unavailable".localized)
+        case .sameLanguage:
+            setTranslateButtonVisible(false, animated: true)
+        }
+    }
+
+    private func persistTranslationPreference(_ enabled: Bool) {
+        var updated = UserDefaults.karaokeOptions
+        updated.showTranslation = enabled
+        UserDefaults.karaokeOptions = updated
+        options = updated
+    }
+
+    private func presentTranslateButtonTemporarily(duration: TimeInterval) {
+        guard canShowTranslateControl else { return }
+        setTranslateButtonVisible(true, animated: true)
+        scheduleHideTranslateButton(after: duration)
+    }
+
+    private func scheduleHideTranslateButton(after seconds: TimeInterval) {
+        hideTranslateButtonWorkItem?.cancel()
+        let item = DispatchWorkItem { [weak self] in
+            self?.setTranslateButtonVisible(false, animated: true)
+        }
+        hideTranslateButtonWorkItem = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: item)
+    }
+
+    private func setTranslateButtonVisible(_ visible: Bool, animated: Bool) {
+        let resolved = visible && canShowTranslateControl
+        isTranslateButtonVisible = resolved
+        if !resolved {
+            hideTranslateButtonWorkItem?.cancel()
+            hideTranslateButtonWorkItem = nil
+        }
+
+        translateButtonContainer.isUserInteractionEnabled = resolved
+
+        let applyState = {
+            self.translateButtonContainer.alpha = resolved ? 1.0 : 0.0
+            self.translateButtonContainer.transform = resolved
+                ? .identity
+                : CGAffineTransform(scaleX: 0.86, y: 0.86)
+        }
+
+        if animated {
+            UIView.animate(
+                withDuration: resolved ? 0.26 : 0.30,
+                delay: 0,
+                usingSpringWithDamping: resolved ? 0.80 : 1.0,
+                initialSpringVelocity: resolved ? 0.5 : 0.0,
+                options: [.allowUserInteraction, .beginFromCurrentState],
+                animations: applyState
+            )
+        } else {
+            applyState()
+        }
+    }
+
+    private func updateTranslateButtonAppearance(animated: Bool = false) {
+        let isLoading: Bool
+        let isActiveVisual: Bool
+        switch translationStatus {
+        case .loading:
+            isLoading = true
+            isActiveVisual = isTranslationEnabled
+        case .available:
+            isLoading = false
+            isActiveVisual = isTranslationEnabled
+        case .idle, .unavailable, .sameLanguage:
+            isLoading = false
+            isActiveVisual = false
+        }
+
+        if isLoading {
+            translateSpinner.startAnimating()
+        } else {
+            translateSpinner.stopAnimating()
+        }
+        translateSpinner.color = isActiveVisual
+            ? UIColor(white: 0.12, alpha: 0.90)
+            : UIColor.white.withAlphaComponent(0.90)
+
+        let apply = {
+            self.translateActiveFillView.alpha = isActiveVisual ? 1.0 : 0.0
+            self.translateButton.alpha = isLoading ? 0.0 : 1.0
+            let fg = isActiveVisual
+                ? UIColor(white: 0.08, alpha: 0.95)
+                : UIColor.white.withAlphaComponent(0.92)
+            self.translateButton.setTitleColor(fg, for: .normal)
+            self.translateButton.tintColor = fg
+            self.translateCircleClip.layer.borderColor = UIColor.white
+                .withAlphaComponent(isActiveVisual ? 0.42 : 0.24)
+                .cgColor
+        }
+
+        if animated {
+            UIView.animate(withDuration: 0.20, delay: 0, options: [.allowUserInteraction, .beginFromCurrentState], animations: apply)
+        } else {
+            apply()
+        }
+    }
+
+    private func showTranslateToast(_ message: String) {
+        toastWorkItem?.cancel()
+        translateToastLabel.text = message
+        layoutTranslateToast()
+        translateToastContainer.transform = CGAffineTransform(translationX: 8, y: 0)
+        UIView.animate(withDuration: 0.22, delay: 0, options: [.curveEaseOut, .beginFromCurrentState]) {
+            self.translateToastContainer.alpha = 1.0
+            self.translateToastContainer.transform = .identity
+        }
+        let hideItem = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            UIView.animate(withDuration: 0.26, delay: 0, options: [.curveEaseIn, .beginFromCurrentState]) {
+                self.translateToastContainer.alpha = 0.0
+            }
+        }
+        toastWorkItem = hideItem
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.8, execute: hideItem)
     }
 
     private func dismissSelf(animated: Bool) {

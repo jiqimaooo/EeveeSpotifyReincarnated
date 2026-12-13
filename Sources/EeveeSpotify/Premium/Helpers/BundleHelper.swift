@@ -141,6 +141,7 @@ class BundleHelper {
         "karaoke_show_pronunciation": "\u{663E}\u{793A}\u{97F3}\u{8BD1}/\u{53D1}\u{97F3}",
         "karaoke_show_controls": "\u{663E}\u{793A}\u{9876}\u{90E8}\u{4FE1}\u{606F}\u{4E0E}\u{64AD}\u{63A7}\u{680F}",
         "karaoke_section_footer_v2": "\u{63D0}\u{4F9B} Apple Music \u{98CE}\u{683C}\u{6D41}\u{5149}\u{9010}\u{5B57}\u{6B4C}\u{8BCD}\u{9875}\u{FF0C}\u{652F}\u{6301}\u{81EA}\u{7531}\u{6ED1}\u{52A8}\u{6D4F}\u{89C8}\u{4E0E}\u{70B9}\u{51FB}\u{4EFB}\u{610F}\u{6B4C}\u{8BCD}\u{8DF3}\u{8F6C}\u{8FDB}\u{5EA6}\u{3002}",
+        "karaoke_translation_unavailable": "\u{6682}\u{65E0}\u{4EBA}\u{5DE5}\u{8BD1}\u{6587}",
         "local_playlist_download_button": "\u{663E}\u{793A}\u{6B4C}\u{5355}\u{4E0B}\u{8F7D}\u{6309}\u{94AE}",
         "local_playlist_download_setting_hint": "\u{6B64}\u{6B4C}\u{5355}\u{6309}\u{94AE}\u{4EC5}\u{7528}\u{4E8E}\u{901A}\u{8FC7} Wi-Fi \u{540C}\u{6B65}\u{672C}\u{5730}\u{6587}\u{4EF6}\u{3002}\u{4F60}\u{53EF}\u{4EE5}\u{5728} EeveeSpotify \u{8BBE}\u{7F6E} \u{2192} \u{6742}\u{9879}\u{8BBE}\u{5B9A} \u{2192} \u{663E}\u{793A}\u{6B4C}\u{5355}\u{4E0B}\u{8F7D}\u{6309}\u{94AE} \u{4E2D}\u{5C06}\u{5176}\u{9690}\u{85CF}\u{3002}",
         "manage_downloads": "\u{4E0B}\u{8F7D}\u{7BA1}\u{7406}",
@@ -222,6 +223,7 @@ class BundleHelper {
         "karaoke_show_pronunciation": "\u{986F}\u{793A}\u{97F3}\u{8B6F}/\u{767C}\u{97F3}",
         "karaoke_show_controls": "\u{986F}\u{793A}\u{9802}\u{90E8}\u{8CC7}\u{8A0A}\u{8207}\u{64AD}\u{63A7}\u{5217}",
         "karaoke_section_footer_v2": "\u{63D0}\u{4F9B} Apple Music \u{98A8}\u{683C}\u{6D41}\u{5149}\u{9010}\u{5B57}\u{6B4C}\u{8A5E}\u{9801}\u{FF0C}\u{652F}\u{63F4}\u{81EA}\u{7531}\u{6ED1}\u{52D5}\u{700F}\u{89BD}\u{8207}\u{9EDE}\u{64CA}\u{4EFB}\u{610F}\u{6B4C}\u{8A5E}\u{8DF3}\u{8F49}\u{9032}\u{5EA6}\u{3002}",
+        "karaoke_translation_unavailable": "\u{66AB}\u{7121}\u{4EBA}\u{5DE5}\u{8B6F}\u{6587}",
         "local_playlist_download_button": "\u{986F}\u{793A}\u{6B4C}\u{55AE}\u{4E0B}\u{8F09}\u{6309}\u{9215}",
         "local_playlist_download_setting_hint": "\u{6B64}\u{6B4C}\u{55AE}\u{6309}\u{9215}\u{50C5}\u{7528}\u{65BC}\u{900F}\u{904E} Wi-Fi \u{540C}\u{6B65}\u{672C}\u{6A5F}\u{6A94}\u{6848}\u{3002}\u{4F60}\u{53EF}\u{4EE5}\u{5728} EeveeSpotify \u{8A2D}\u{5B9A} \u{2192} \u{96DC}\u{9805}\u{8A2D}\u{5B9A} \u{2192} \u{986F}\u{793A}\u{6B4C}\u{55AE}\u{4E0B}\u{8F09}\u{6309}\u{9215} \u{4E2D}\u{5C07}\u{5176}\u{96B1}\u{85CF}\u{3002}",
         "manage_downloads": "\u{4E0B}\u{8F09}\u{7BA1}\u{7406}",
@@ -303,6 +305,7 @@ class BundleHelper {
         "karaoke_show_pronunciation": "\u{767A}\u{97F3}\u{30FB}\u{30ED}\u{30FC}\u{30DE}\u{5B57}\u{3092}\u{8868}\u{793A}",
         "karaoke_show_controls": "\u{30D7}\u{30EC}\u{30FC}\u{30E4}\u{30FC}\u{64CD}\u{4F5C}\u{3092}\u{8868}\u{793A}",
         "karaoke_section_footer_v2": "Apple Music \u{98A8}\u{306E}\u{6D41}\u{4F53}\u{30AB}\u{30E9}\u{30AA}\u{30B1}\u{6B4C}\u{8A5E}\u{30DA}\u{30FC}\u{30B8}\u{3092}\u{8868}\u{793A}\u{3057}\u{3001}\u{81EA}\u{7531}\u{30B9}\u{30AF}\u{30ED}\u{30FC}\u{30EB}\u{3084}\u{30BF}\u{30C3}\u{30D7}\u{3067}\u{306E}\u{30B7}\u{30FC}\u{30AF}\u{306B}\u{5BFE}\u{5FDC}\u{3057}\u{307E}\u{3059}\u{3002}",
+        "karaoke_translation_unavailable": "\u{7FFB}\u{8A33}\u{6B4C}\u{8A5E}\u{304C}\u{898B}\u{3064}\u{304B}\u{308A}\u{307E}\u{305B}\u{3093}",
     ]
 
     private static let builtIn_ko: [String: String] = [
@@ -313,6 +316,7 @@ class BundleHelper {
         "karaoke_show_pronunciation": "\u{BC1C}\u{C74C} \u{D45C}\u{AE30} \u{D45C}\u{C2DC}",
         "karaoke_show_controls": "\u{C7AC}\u{C0DD} \u{CEE8}\u{D2B8}\u{B864} \u{D45C}\u{C2DC}",
         "karaoke_section_footer_v2": "Apple Music \u{C2A4}\u{D0C0}\u{C77C}\u{C758} \u{C720}\u{CCB4} \u{AC00}\u{C0AC} \u{D654}\u{BA74}\u{C744} \u{C81C}\u{ACF5}\u{D558}\u{BA70} \u{C790}\u{C720} \u{C2A4}\u{D06C}\u{B864}\u{ACFC} \u{AC00}\u{C0AC} \u{D0ED} \u{C774}\u{B3D9}\u{C744} \u{C9C0}\u{C6D0}\u{D569}\u{B2C8}\u{B2E4}.",
+        "karaoke_translation_unavailable": "\u{BC88}\u{C5ED} \u{AC00}\u{C0AC}\u{AC00} \u{C5C6}\u{C2B5}\u{B2C8}\u{B2E4}",
     ]
 
     private static let builtInStrings: [String: String] = [
@@ -325,6 +329,7 @@ class BundleHelper {
         "karaoke_show_pronunciation": "Show pronunciation",
         "karaoke_show_controls": "Show player controls",
         "karaoke_section_footer_v2": "Displays an Apple Music-style fluid syllable lyrics view with free scrolling and tap-to-seek.",
+        "karaoke_translation_unavailable": "No curated translation available",
     ]
     
     func resolveConfiguration() throws -> ResolveConfiguration {

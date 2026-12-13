@@ -489,3 +489,4 @@ categoriesSectionDeps1 = "オフ = 無視。表示 = バーへの描画のみ。
 spicylyrics_api_key_placeholder = "Spicy のクライアントキーを入力";
 lyrics_source_restart_popup = "新しい歌詞ソースをすべての画面で使うには、Spotify を再起動してください。再生済みの曲は、それまで以前の歌詞のままです。";
 restart_later = "あとで";
+karaoke_translation_unavailable = "翻訳歌詞が見つかりません";

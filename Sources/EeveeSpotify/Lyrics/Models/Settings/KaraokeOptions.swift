@@ -27,6 +27,7 @@ struct KaraokeOptions: Codable, Hashable {
     var showControls = true
     var backgroundStyle: KaraokeBackgroundStyle = .fluidArtwork
     var replaceNativeLyricsEntry = true
+    var showTranslation = false
 
     init(
         textAlignment: KaraokeTextAlignment = .leading,
@@ -35,7 +36,8 @@ struct KaraokeOptions: Codable, Hashable {
         showPronunciation: Bool = true,
         showControls: Bool = true,
         backgroundStyle: KaraokeBackgroundStyle = .fluidArtwork,
-        replaceNativeLyricsEntry: Bool = true
+        replaceNativeLyricsEntry: Bool = true,
+        showTranslation: Bool = false
     ) {
         self.textAlignment = textAlignment
         self.enabled = enabled
@@ -44,6 +46,7 @@ struct KaraokeOptions: Codable, Hashable {
         self.showControls = showControls
         self.backgroundStyle = backgroundStyle
         self.replaceNativeLyricsEntry = replaceNativeLyricsEntry
+        self.showTranslation = showTranslation
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -54,6 +57,7 @@ struct KaraokeOptions: Codable, Hashable {
         case showControls
         case backgroundStyle
         case replaceNativeLyricsEntry
+        case showTranslation
     }
 
     // Settings saved before new fields existed (or containing removed legacy keys such as
@@ -67,5 +71,6 @@ struct KaraokeOptions: Codable, Hashable {
         showControls = try container.decodeIfPresent(Bool.self, forKey: .showControls) ?? true
         backgroundStyle = try container.decodeIfPresent(KaraokeBackgroundStyle.self, forKey: .backgroundStyle) ?? .fluidArtwork
         replaceNativeLyricsEntry = try container.decodeIfPresent(Bool.self, forKey: .replaceNativeLyricsEntry) ?? true
+        showTranslation = try container.decodeIfPresent(Bool.self, forKey: .showTranslation) ?? false
     }
 }

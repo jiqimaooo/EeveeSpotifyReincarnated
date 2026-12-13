@@ -1065,6 +1065,11 @@ final class AppleMusicLyricsRowView: UIView {
     private var alignmentOverride: KaraokeTextAlignment = .leading
     private var trackIsRTL = false
     private var isStaticMode = false
+    private var currentFontSize: CGFloat = 28
+    private var lastResolvedTextAlignment: NSTextAlignment = .left
+    private var displayedTranslation: String?
+    private var lastLeadTextRect: CGRect = .zero
+    private var lastBlurContentRect: CGRect = .zero
 
     private var activationBlend: CGFloat = 0
     private var pressScale: CGFloat = 1.0
@@ -1124,6 +1129,7 @@ final class AppleMusicLyricsRowView: UIView {
         showPronunciation: Bool,
         blurMultiplier: Double,
         isStaticMode: Bool = false,
+        translationText: String? = nil,
         containerWidth: CGFloat,
         horizontalInset: CGFloat
     ) {
@@ -1134,6 +1140,7 @@ final class AppleMusicLyricsRowView: UIView {
         self.showPronunciation = showPronunciation
         self.isStaticMode = isStaticMode
         self.blurMultiplier = CGFloat(max(0.0, blurMultiplier))
+        self.currentFontSize = fontSize
 
         bumpBlurGeneration()
         hasRequestedBlurImage = false
@@ -1146,6 +1153,7 @@ final class AppleMusicLyricsRowView: UIView {
 
         let lineIsRTL = (line.strongDirection == .rightToLeft) || (line.strongDirection == nil && trackIsRTL)
         let resolvedAlign = effectiveTextAlignment(for: line, lineIsRTL: lineIsRTL)
+        self.lastResolvedTextAlignment = resolvedAlign
 
         leadCanvas.drawBleedInset = 16
         leadCanvas.configure(
@@ -1192,13 +1200,47 @@ final class AppleMusicLyricsRowView: UIView {
             ))
         }
 
-        // Pure lyrics mode: keep pronunciation and translation lines hidden for now.
         transliterationLabel.text = nil
         transliterationLabel.isHidden = true
-        translationLabel.text = nil
-        translationLabel.isHidden = true
+        applyTranslationText(translationText)
 
         recalculateLayout(containerWidth: containerWidth, horizontalInset: horizontalInset)
+    }
+
+    @discardableResult
+    func updateTranslation(_ text: String?, containerWidth: CGFloat, horizontalInset: CGFloat) -> Bool {
+        let cleaned = text?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let normalized = (cleaned?.isEmpty == false) ? cleaned : nil
+        guard normalized != displayedTranslation else { return false }
+
+        applyTranslationText(normalized)
+        bumpBlurGeneration()
+        hasRequestedBlurImage = false
+        softBlurImageView.image = nil
+        softBlurImageView.isHidden = true
+        softBlurImageView.alpha = 0
+        deepBlurImageView.image = nil
+        deepBlurImageView.isHidden = true
+        deepBlurImageView.alpha = 0
+        recalculateLayout(containerWidth: containerWidth, horizontalInset: horizontalInset)
+        return true
+    }
+
+    private func applyTranslationText(_ text: String?) {
+        let cleaned = text?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let finalText = (cleaned?.isEmpty == false) ? cleaned : nil
+        displayedTranslation = finalText
+        if let finalText {
+            translationLabel.text = finalText
+            translationLabel.textAlignment = lastResolvedTextAlignment
+            let transSize = max(15, round(currentFontSize * 0.54))
+            translationLabel.font = .systemFont(ofSize: transSize, weight: .semibold)
+            translationLabel.textColor = UIColor.white.withAlphaComponent(isStaticMode ? 0.72 : 0.88)
+            translationLabel.isHidden = false
+        } else {
+            translationLabel.text = nil
+            translationLabel.isHidden = true
+        }
     }
 
     @discardableResult
@@ -1220,11 +1262,9 @@ final class AppleMusicLyricsRowView: UIView {
         var y: CGFloat = 0
         let leadSize = leadCanvas.layoutText(forWidth: rowWidth)
         let leadTextRect = CGRect(x: originX, y: y, width: rowWidth, height: leadSize.height)
+        lastLeadTextRect = leadTextRect
         let bleed = leadCanvas.drawBleedInset
         leadCanvas.frame = leadTextRect.insetBy(dx: -bleed, dy: -bleed)
-        let blurFrame = leadTextRect.insetBy(dx: -blurPadding, dy: -blurPadding)
-        softBlurImageView.frame = blurFrame
-        deepBlurImageView.frame = blurFrame
         y += leadSize.height
 
         if !transliterationLabel.isHidden {
@@ -1235,11 +1275,19 @@ final class AppleMusicLyricsRowView: UIView {
         }
 
         if !translationLabel.isHidden {
-            y += 4
+            y += 6
             let fit = translationLabel.sizeThatFits(CGSize(width: rowWidth, height: 500))
             translationLabel.frame = CGRect(x: originX, y: y, width: rowWidth, height: ceil(fit.height))
             y += ceil(fit.height)
         }
+
+        let combinedBlurRect = translationLabel.isHidden
+            ? leadTextRect
+            : leadTextRect.union(translationLabel.frame)
+        lastBlurContentRect = combinedBlurRect
+        let blurFrame = combinedBlurRect.insetBy(dx: -blurPadding, dy: -blurPadding)
+        softBlurImageView.frame = blurFrame
+        deepBlurImageView.frame = blurFrame
 
         for idx in backgroundCanvases.indices {
             let bgSize = backgroundCanvases[idx].canvas.layoutText(forWidth: rowWidth)
@@ -1316,6 +1364,9 @@ final class AppleMusicLyricsRowView: UIView {
             deepBlurImageView.isHidden = true
             deepBlurImageView.alpha = 0
             leadCanvas.alpha = 1.0
+            if !translationLabel.isHidden {
+                translationLabel.alpha = 0.74
+            }
             if transform != .identity {
                 transform = .identity
             }
@@ -1335,8 +1386,9 @@ final class AppleMusicLyricsRowView: UIView {
         if !transliterationLabel.isHidden {
             transliterationLabel.alpha = subtitleAlpha
         }
+        let baseTranslationAlpha = (isPast ? 0.28 : 0.42) + 0.48 * activationBlend
         if !translationLabel.isHidden {
-            translationLabel.alpha = (isPast ? 0.24 : 0.34) + 0.54 * activationBlend
+            translationLabel.alpha = baseTranslationAlpha
         }
 
         for idx in backgroundCanvases.indices {
@@ -1369,11 +1421,15 @@ final class AppleMusicLyricsRowView: UIView {
         if effectiveBlur > 0.08, softBlurImageView.image != nil, deepBlurImageView.image != nil {
             if effectiveBlur <= softBlurRadius {
                 let t = effectiveBlur / softBlurRadius
+                let sharpFade = max(0, 1.0 - t)
                 softBlurImageView.isHidden = false
                 deepBlurImageView.isHidden = true
                 deepBlurImageView.alpha = 0
                 softBlurImageView.alpha = inactiveOpacity * t
-                leadCanvas.alpha = max(0, 1.0 - t) * (isPast ? 0.72 : 1.0)
+                leadCanvas.alpha = sharpFade * (isPast ? 0.72 : 1.0)
+                if !translationLabel.isHidden {
+                    translationLabel.alpha = baseTranslationAlpha * sharpFade
+                }
             } else {
                 let t = min(1.0, (effectiveBlur - softBlurRadius) / max(0.1, deepBlurRadius - softBlurRadius))
                 // Distant lines fade slightly softer as blur deepens, matching Apple Music's optical falloff.
@@ -1383,6 +1439,9 @@ final class AppleMusicLyricsRowView: UIView {
                 softBlurImageView.alpha = depthDim * (1.0 - t)
                 deepBlurImageView.alpha = depthDim * t
                 leadCanvas.alpha = 0
+                if !translationLabel.isHidden {
+                    translationLabel.alpha = 0
+                }
             }
         } else {
             softBlurImageView.isHidden = true
@@ -1390,6 +1449,9 @@ final class AppleMusicLyricsRowView: UIView {
             deepBlurImageView.isHidden = true
             deepBlurImageView.alpha = 0
             leadCanvas.alpha = (isActive || isFocus) ? 1.0 : (isPast ? 0.72 : 1.0)
+            if !translationLabel.isHidden {
+                translationLabel.alpha = baseTranslationAlpha
+            }
         }
 
         // Match native iOS Apple Music (`--lyric-line-rest-scale: 1`): keep row rest scale steady at 1.0
@@ -1470,18 +1532,51 @@ final class AppleMusicLyricsRowView: UIView {
     private func requestBlurredImagesIfNeeded() {
         guard !hasRequestedBlurImage else { return }
         guard AppleMusicRowBlurCache.shared.canSubmitGPUWork() else { return }
-        let bleed = leadCanvas.drawBleedInset
-        let size = CGSize(
-            width: leadCanvas.bounds.width - bleed * 2,
-            height: leadCanvas.bounds.height - bleed * 2
-        )
-        guard size.width > 10, size.height > 10 else { return }
+        let leadSize = lastLeadTextRect.size
+        let combinedSize = lastBlurContentRect.size
+        guard leadSize.width > 10, leadSize.height > 10, combinedSize.width > 10, combinedSize.height > 10 else { return }
         hasRequestedBlurImage = true
         let gen = currentBlurGeneration()
-        guard let snapshot = leadCanvas.renderTransparentSnapshot(size: size) else {
+        guard let leadSnapshot = leadCanvas.renderTransparentSnapshot(size: leadSize) else {
             hasRequestedBlurImage = false
             return
         }
+
+        let snapshot: UIImage
+        if !translationLabel.isHidden, let transText = displayedTranslation, !transText.isEmpty {
+            let format = UIGraphicsImageRendererFormat()
+            format.opaque = false
+            format.scale = 1.0
+            let renderer = UIGraphicsImageRenderer(size: combinedSize, format: format)
+            let leadRectInCombined = lastLeadTextRect.offsetBy(
+                dx: -lastBlurContentRect.minX,
+                dy: -lastBlurContentRect.minY
+            )
+            let transRectInCombined = translationLabel.frame.offsetBy(
+                dx: -lastBlurContentRect.minX,
+                dy: -lastBlurContentRect.minY
+            )
+            let paragraph = NSMutableParagraphStyle()
+            paragraph.alignment = lastResolvedTextAlignment
+            paragraph.lineBreakMode = .byWordWrapping
+            let transAttrs: [NSAttributedString.Key: Any] = [
+                .font: translationLabel.font ?? UIFont.systemFont(ofSize: 17, weight: .semibold),
+                .foregroundColor: UIColor.white.withAlphaComponent(0.76),
+                .paragraphStyle: paragraph,
+            ]
+            snapshot = renderer.image { _ in
+                leadSnapshot.draw(in: leadRectInCombined)
+                (transText as NSString).draw(
+                    with: transRectInCombined,
+                    options: [.usesLineFragmentOrigin, .usesFontLeading],
+                    attributes: transAttrs,
+                    context: nil
+                )
+            }
+        } else {
+            snapshot = leadSnapshot
+        }
+
         AppleMusicRowBlurCache.shared.renderDualBlurImages(
             from: snapshot,
             softRadius: softBlurRadius,

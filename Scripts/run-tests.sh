@@ -97,6 +97,7 @@ for main_swift in Tests/*/main.swift; do
                 "Sources/EeveeSpotify/Lyrics/Models/Settings/KaraokeOptions.swift"
                 "Sources/EeveeSpotify/Karaoke/Engine/AppleMusicLyricTimeline.swift"
                 "Sources/EeveeSpotify/Karaoke/Engine/AppleMusicSpringSolver.swift"
+                "Sources/EeveeSpotify/Karaoke/Engine/AppleMusicLyricsTranslator.swift"
                 "Sources/EeveeSpotify/Karaoke/KaraokeAudioLatencyMonitor.swift"
             )
             ;;

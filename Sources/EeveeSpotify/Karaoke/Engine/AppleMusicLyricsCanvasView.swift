@@ -98,6 +98,7 @@ final class AppleMusicLyricsCanvasView: UIView, UIGestureRecognizerDelegate {
 
     var onSeekToMs: ((Int) -> Void)?
     var onTapEmptySpace: (() -> Void)?
+    var shouldInterceptBottomRightRevealTap: (() -> Bool)?
     var onUserScrollStateChanged: ((Bool) -> Void)?
 
     private let contentContainer = UIView()
@@ -110,6 +111,8 @@ final class AppleMusicLyricsCanvasView: UIView, UIGestureRecognizerDelegate {
 
     private var options: KaraokeOptions = UserDefaults.karaokeOptions
     private var showPronunciation: Bool = UserDefaults.karaokeOptions.showPronunciation
+    private var activeTranslations: [Int: String] = [:]
+    private var showTranslation: Bool = UserDefaults.karaokeOptions.showTranslation
 
     private var displayLink: CADisplayLink?
     private var lastTickTimestamp: CFTimeInterval = 0
@@ -194,11 +197,67 @@ final class AppleMusicLyricsCanvasView: UIView, UIGestureRecognizerDelegate {
     }
 
     func setOptions(_ newOptions: KaraokeOptions, showPronunciation: Bool) {
-        let changed = (newOptions != options) || (showPronunciation != self.showPronunciation)
+        let changed = (newOptions.textAlignment != options.textAlignment)
+            || (newOptions.blurIntensity != options.blurIntensity)
+            || (showPronunciation != self.showPronunciation)
         self.options = newOptions
         self.showPronunciation = showPronunciation
         if changed && lyrics != nil {
             rebuildRows()
+        }
+    }
+
+    func updateTranslations(_ map: [Int: String], showTranslation: Bool, animated: Bool) {
+        self.activeTranslations = map
+        self.showTranslation = showTranslation
+
+        guard !rows.isEmpty, bounds.width > 40 else { return }
+
+        // Preserve anchor row position if the user is manually browsing lyrics.
+        var manualAnchorIndex: Int?
+        var manualAnchorDelta: CGFloat = 0
+        if isUserScrolling {
+            var bestIdx = 0
+            var bestDist = CGFloat.greatestFiniteMagnitude
+            for (idx, record) in rows.enumerated() {
+                let d = abs(record.contentY - manualScrollOffset)
+                if d < bestDist {
+                    bestDist = d
+                    bestIdx = idx
+                }
+            }
+            manualAnchorIndex = bestIdx
+            manualAnchorDelta = manualScrollOffset - rows[bestIdx].contentY
+        }
+
+        var anyChanged = false
+        for record in rows {
+            if case .vocal(_, let lineIndex, _) = record.item,
+               let vocal = record.view as? AppleMusicLyricsRowView {
+                let text = showTranslation ? map[lineIndex] : nil
+                if vocal.updateTranslation(text, containerWidth: bounds.width, horizontalInset: horizontalInset) {
+                    anyChanged = true
+                }
+            }
+        }
+
+        guard anyChanged else { return }
+
+        recalculateVerticalStack()
+        if let anchorIdx = manualAnchorIndex, anchorIdx < rows.count {
+            let shifted = rows[anchorIdx].contentY + manualAnchorDelta
+            manualScrollOffset = min(maxScrollOffset(), max(minScrollOffset(), shifted))
+        }
+
+        if isStaticLyricsMode {
+            recomputeAllTargetPositions(snap: true, previousFocus: nil, disableCascadeDelay: true)
+            applySnappedRowFrames(currentMs: 0)
+            return
+        }
+
+        recomputeAllTargetPositions(snap: !animated, previousFocus: currentFocusIndex, disableCascadeDelay: true)
+        if !animated {
+            applySnappedRowFrames(currentMs: KaraokePlaybackTracker.shared.currentPositionMs())
         }
     }
 
@@ -208,6 +267,7 @@ final class AppleMusicLyricsCanvasView: UIView, UIGestureRecognizerDelegate {
 
     func setLyrics(_ newLyrics: KaraokeLyricsDto?) {
         self.lyrics = newLyrics
+        self.activeTranslations = [:]
         self.currentFocusIndex = nil
         self.activeIndices = []
         self.isUserScrolling = (newLyrics?.isTimeSynced == false)
@@ -360,7 +420,7 @@ final class AppleMusicLyricsCanvasView: UIView, UIGestureRecognizerDelegate {
                 )
                 interludeView.snapInitialState(currentMs: initialMs)
                 rowView = interludeView
-            case .vocal(_, _, let line):
+            case .vocal(_, let lineIndex, let line):
                 let vocalView = AppleMusicLyricsRowView(frame: CGRect(x: 0, y: 0, width: bounds.width, height: 40))
                 vocalView.configure(
                     line: line,
@@ -371,6 +431,7 @@ final class AppleMusicLyricsCanvasView: UIView, UIGestureRecognizerDelegate {
                     showPronunciation: showPronunciation,
                     blurMultiplier: options.blurIntensity,
                     isStaticMode: isStaticLyricsMode,
+                    translationText: showTranslation ? activeTranslations[lineIndex] : nil,
                     containerWidth: bounds.width,
                     horizontalInset: horizontalInset
                 )
@@ -525,7 +586,7 @@ final class AppleMusicLyricsCanvasView: UIView, UIGestureRecognizerDelegate {
         return max(0, totalContentHeight - h * 0.52)
     }
 
-    private func recomputeAllTargetPositions(snap: Bool, previousFocus: Int?) {
+    private func recomputeAllTargetPositions(snap: Bool, previousFocus: Int?, disableCascadeDelay: Bool = false) {
         let baseOffset = isUserScrolling ? manualScrollOffset : scrollOffsetForFocus(currentFocusIndex)
         let anchorY = focusAnchorY()
 
@@ -533,7 +594,7 @@ final class AppleMusicLyricsCanvasView: UIView, UIGestureRecognizerDelegate {
             let targetY = Double(anchorY + record.contentY - baseOffset)
             if snap {
                 record.spring.snap(to: targetY)
-            } else if isUserScrolling {
+            } else if isUserScrolling || disableCascadeDelay {
                 record.spring.setTarget(targetY, delay: 0)
             } else {
                 let focusIdx = currentFocusIndex ?? 0
@@ -792,6 +853,15 @@ final class AppleMusicLyricsCanvasView: UIView, UIGestureRecognizerDelegate {
             return
         }
         let pt = gesture.location(in: contentContainer)
+        // If the floating translate button is hidden on a translatable track, tapping the
+        // bottom-right corner reveals it cleanly instead of accidentally seeking a distant line,
+        // while panning from that corner still scrolls freely.
+        if shouldInterceptBottomRightRevealTap?() == true,
+           pt.x >= bounds.width - 96,
+           pt.y >= bounds.height - 96 {
+            onTapEmptySpace?()
+            return
+        }
         for (index, record) in rows.enumerated() {
             guard !record.view.isHidden else { continue }
             let hitRect = CGRect(x: 0, y: CGFloat(record.spring.value) - 8, width: bounds.width, height: record.height + 16)

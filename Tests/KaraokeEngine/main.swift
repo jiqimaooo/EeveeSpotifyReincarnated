@@ -127,6 +127,7 @@ precondition(decodedOptions.showPronunciation == true)
 precondition(decodedOptions.showControls == true)
 precondition(decodedOptions.backgroundStyle == .fluidArtwork)
 precondition(decodedOptions.replaceNativeLyricsEntry == true)
+precondition(decodedOptions.showTranslation == false)
 
 // 4. Static / unsynced lyrics timeline & backward-compatible KaraokeLyricsDto decoding.
 let staticLyrics = KaraokeLyricsDto(
@@ -331,4 +332,81 @@ let nativeEmpty = KaraokeLyricsDto.fromNativeSpotifyLines(
 )
 precondition(nativeEmpty == nil, "whitespace-only native lyrics must be ignored")
 
-print("KaraokeEngine: timeline, duet overlap, spring cascade, blur depth, static lyrics, audio latency policy, native word wave physics, clock stabilizer, native Spotify fallback, and options compatibility passed")
+// 9. Human-curated bilingual translation policy, LRC/TTML parsing, and anti-drift alignment.
+precondition(AppleMusicTranslationLanguagePolicy.preferredTargetLanguage(preferredLanguages: ["zh-Hans-CN"]) == .simplifiedChinese)
+precondition(AppleMusicTranslationLanguagePolicy.preferredTargetLanguage(preferredLanguages: ["zh-Hant-TW"]) == .traditionalChinese)
+precondition(AppleMusicTranslationLanguagePolicy.preferredTargetLanguage(preferredLanguages: ["en-US"]) == .other("en"))
+
+let zhLyricsLines = [
+    KaraokeLineDto(syllables: [KaraokeSyllableDto(text: "\u{6625}\u{98CE}\u{5341}\u{91CC}\u{4E0D}\u{5982}\u{4F60}", startMs: 1000, endMs: 4000, isPartOfWord: false)], startMs: 1000, endMs: 4000),
+    KaraokeLineDto(syllables: [KaraokeSyllableDto(text: "\u{4E00}\u{573A}\u{6E38}\u{620F}\u{4E00}\u{573A}\u{68A6}", startMs: 4500, endMs: 7500, isPartOfWord: false)], startMs: 4500, endMs: 7500),
+]
+precondition(AppleMusicTranslationLanguagePolicy.isAlreadyInTargetLanguage(lines: zhLyricsLines, target: .simplifiedChinese) == true)
+
+let jaLyricsLines = [
+    KaraokeLineDto(syllables: [KaraokeSyllableDto(text: "\u{5922}\u{306A}\u{3089}\u{3070}\u{3069}\u{308C}\u{307B}\u{3069}\u{3088}\u{304B}\u{3063}\u{305F}\u{3067}\u{3057}\u{3087}\u{3046}", startMs: 1000, endMs: 4000, isPartOfWord: false)], startMs: 1000, endMs: 4000),
+]
+precondition(AppleMusicTranslationLanguagePolicy.isAlreadyInTargetLanguage(lines: jaLyricsLines, target: .simplifiedChinese) == false, "Japanese with Kana and Kanji must not be mistaken for Chinese")
+
+let enLyricsLines = [
+    KaraokeLineDto(syllables: [KaraokeSyllableDto(text: "Hello, it's me", startMs: 10_000, endMs: 13_000, isPartOfWord: false)], startMs: 10_000, endMs: 13_000),
+    KaraokeLineDto(syllables: [KaraokeSyllableDto(text: "I was wondering if after all these years you'd like to meet", startMs: 14_000, endMs: 19_000, isPartOfWord: false)], startMs: 14_000, endMs: 19_000),
+    KaraokeLineDto(syllables: [KaraokeSyllableDto(text: "To go over everything", startMs: 20_000, endMs: 24_000, isPartOfWord: false)], startMs: 20_000, endMs: 24_000),
+    KaraokeLineDto(syllables: [KaraokeSyllableDto(text: "Hello, can you hear me", startMs: 26_000, endMs: 30_000, isPartOfWord: false)], startMs: 26_000, endMs: 30_000),
+]
+precondition(AppleMusicTranslationLanguagePolicy.isAlreadyInTargetLanguage(lines: enLyricsLines, target: .simplifiedChinese) == false)
+
+// NetEase multi-tag LRC pairing + credit filtering.
+let sampleOrigLrc = """
+[00:00.00] \u{4F5C}\u{8BCD} : Adele
+[00:08.20] Hello, it's me
+[00:12.20] I was wondering if after all these years you'd like to meet
+[00:18.20] To go over everything
+[00:24.20] Hello, can you hear me
+"""
+let sampleTransLrc = """
+[00:00.00] \u{7FFB}\u{8BD1} : Test
+[00:08.20] \u{4F60}\u{597D}\u{FF0C}\u{662F}\u{6211}
+[00:12.20] \u{6211}\u{5728}\u{60F3}\u{8FC7}\u{4E86}\u{8FD9}\u{4E48}\u{591A}\u{5E74}\u{FF0C}\u{4F60}\u{662F}\u{5426}\u{613F}\u{610F}\u{89C1}\u{4E00}\u{9762}
+[00:18.20] \u{53BB}\u{91CD}\u{6E29}\u{8FC7}\u{53BB}\u{7684}\u{4E00}\u{5207}
+[00:24.20] \u{4F60}\u{597D}\u{FF0C}\u{4F60}\u{80FD}\u{542C}\u{89C1}\u{6211}\u{5417}
+"""
+let ncmPairs = AppleMusicBilingualParser.pairNetEaseLrc(originalLrc: sampleOrigLrc, translatedLrc: sampleTransLrc)
+precondition(ncmPairs.count == 4, "credit headers must be skipped and all 4 bilingual lines paired: \(ncmPairs.count)")
+
+// Anti-drift aligner compensates +1800ms intro difference between Spotify and NetEase cleanly.
+let alignedWithDrift = AppleMusicTranslationAligner.align(targetLines: enLyricsLines, bilingualPairs: ncmPairs, isTimeSynced: true)
+precondition(alignedWithDrift.count == 4, "expected all 4 lines aligned across +1800ms offset, got \(alignedWithDrift.count)")
+precondition(alignedWithDrift[0] == "\u{4F60}\u{597D}\u{FF0C}\u{662F}\u{6211}")
+precondition(alignedWithDrift[3] == "\u{4F60}\u{597D}\u{FF0C}\u{4F60}\u{80FD}\u{542C}\u{89C1}\u{6211}\u{5417}")
+
+// Wrong-song / mismatched lyrics must be rejected entirely by quality gate.
+let wrongSongPairs = [
+    BilingualLyricPair(startMs: 10_000, originalText: "Completely unrelated song verse one", translatedText: "\u{5B8C}\u{5168}\u{65E0}\u{5173}\u{7684}\u{6B4C}\u{8BCD}\u{4E00}"),
+    BilingualLyricPair(startMs: 14_000, originalText: "Another random chorus line two", translatedText: "\u{53E6}\u{4E00}\u{53E5}\u{968F}\u{673A}\u{6B4C}\u{8BCD}\u{4E8C}"),
+    BilingualLyricPair(startMs: 20_000, originalText: "Third totally different melody", translatedText: "\u{7B2C}\u{4E09}\u{53E5}\u{4E0D}\u{540C}\u{65CB}\u{5F8B}"),
+]
+let rejectedWrongSong = AppleMusicTranslationAligner.align(targetLines: enLyricsLines, bilingualPairs: wrongSongPairs, isTimeSynced: true)
+precondition(rejectedWrongSong.isEmpty, "mismatched song translations must be rejected completely")
+
+// AMLL-TTML-DB parser extracts x-translation while ignoring x-roman and x-bg spans.
+let sampleTtml = """
+<?xml version="1.0" encoding="UTF-8"?>
+<tt xmlns="http://www.w3.org/ns/ttml" xmlns:ttm="http://www.w3.org/ns/ttml#metadata">
+  <body><div>
+    <p begin="00:10.000" end="00:13.000">
+      <span begin="00:10.000" end="00:11.000">Hello, </span><span begin="00:11.000" end="00:13.000">it's me</span>
+      <span ttm:role="x-bg">(oh)</span>
+      <span ttm:role="x-roman">he lo its me</span>
+      <span ttm:role="x-translation" xml:lang="zh-Hans">\u{4F60}\u{597D}\u{FF0C}\u{662F}\u{6211}</span>
+    </p>
+  </div></body>
+</tt>
+"""
+let ttmlPairs = AppleMusicBilingualParser.parseAmllTtml(Data(sampleTtml.utf8), preferredTarget: .simplifiedChinese)
+precondition(ttmlPairs.count == 1)
+precondition(ttmlPairs[0].startMs == 10_000)
+precondition(ttmlPairs[0].originalText == "Hello, it's me")
+precondition(ttmlPairs[0].translatedText == "\u{4F60}\u{597D}\u{FF0C}\u{662F}\u{6211}")
+
+print("KaraokeEngine: timeline, duet overlap, spring cascade, blur depth, static lyrics, audio latency policy, native word wave physics, clock stabilizer, native Spotify fallback, bilingual translation engine, and options compatibility passed")
