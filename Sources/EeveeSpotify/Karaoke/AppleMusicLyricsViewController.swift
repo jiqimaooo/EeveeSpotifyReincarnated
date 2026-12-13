@@ -1,3 +1,4 @@
+import EeveeSpotifyC
 import UIKit
 
 /// Native UIKit root controller delivering a clean, distraction-free 1:1 Apple Music lyrics page:
@@ -12,15 +13,14 @@ final class AppleMusicLyricsViewController: UIViewController {
     private let loadingIndicator = UIActivityIndicatorView(style: .medium)
 
     private let translateButtonContainer = UIView()
-    private let translateCircleClip = UIView()
-    private let translateBlurView = UIVisualEffectView(effect: UIBlurEffect(style: .systemUltraThinMaterialDark))
-    private let translateActiveFillView = UIView()
+    private let translateGlassView = UIVisualEffectView(effect: nil)
+    private let translateLegacyActiveOverlay = UIView()
     private let translateButton = UIButton(type: .custom)
     private let translateSpinner = UIActivityIndicatorView(style: .medium)
-    private let translateToastContainer = UIView()
-    private let translateToastBlur = UIVisualEffectView(effect: UIBlurEffect(style: .systemUltraThinMaterialDark))
+    private let translateToastView = UIVisualEffectView(effect: nil)
     private let translateToastLabel = UILabel()
     private let translateFeedback = UIImpactFeedbackGenerator(style: .light)
+    private var lastAppliedGlassActiveState: Bool?
 
     private let albumArtProvider = AppleMusicAlbumArtProvider()
 
@@ -178,10 +178,14 @@ final class AppleMusicLyricsViewController: UIViewController {
         let savedTransform = translateButtonContainer.transform
         translateButtonContainer.transform = .identity
         translateButtonContainer.frame = CGRect(x: btnX, y: btnY, width: btnSize, height: btnSize)
-        translateCircleClip.frame = translateButtonContainer.bounds
-        translateBlurView.frame = translateCircleClip.bounds
-        translateActiveFillView.frame = translateCircleClip.bounds
-        translateButton.frame = translateCircleClip.bounds
+        translateGlassView.frame = translateButtonContainer.bounds
+        if #available(iOS 26.0, *) {
+            translateGlassView.cornerConfiguration = .capsule()
+        } else {
+            translateGlassView.layer.cornerRadius = btnSize * 0.5
+        }
+        translateLegacyActiveOverlay.frame = translateGlassView.contentView.bounds
+        translateButton.frame = translateGlassView.contentView.bounds
         translateSpinner.center = CGPoint(x: btnSize * 0.5, y: btnSize * 0.5)
         translateButtonContainer.transform = savedTransform
 
@@ -210,70 +214,89 @@ final class AppleMusicLyricsViewController: UIViewController {
 
     private func setupTranslateControls() {
         translateButtonContainer.backgroundColor = .clear
-        translateButtonContainer.layer.shadowColor = UIColor.black.cgColor
-        translateButtonContainer.layer.shadowOpacity = 0.24
-        translateButtonContainer.layer.shadowRadius = 10
-        translateButtonContainer.layer.shadowOffset = CGSize(width: 0, height: 4)
+        translateButtonContainer.clipsToBounds = false
+        translateButtonContainer.overrideUserInterfaceStyle = .dark
         translateButtonContainer.alpha = 0
         translateButtonContainer.isUserInteractionEnabled = false
+        EeveeMarkGlassOwnView(translateButtonContainer)
         view.addSubview(translateButtonContainer)
 
-        translateCircleClip.backgroundColor = .clear
-        translateCircleClip.layer.cornerRadius = 22
-        translateCircleClip.layer.masksToBounds = true
-        translateCircleClip.layer.borderWidth = 0.5
-        translateCircleClip.layer.borderColor = UIColor.white.withAlphaComponent(0.24).cgColor
-        translateButtonContainer.addSubview(translateCircleClip)
+        translateGlassView.overrideUserInterfaceStyle = .dark
+        translateGlassView.clipsToBounds = false
+        EeveeMarkGlassOwnView(translateGlassView)
+        if #available(iOS 26.0, *) {
+            let effect = UIGlassEffect(style: .clear)
+            effect.isInteractive = true
+            translateGlassView.effect = effect
+            translateGlassView.cornerConfiguration = .capsule()
+        } else {
+            translateGlassView.effect = UIBlurEffect(style: .systemUltraThinMaterialDark)
+            translateGlassView.layer.cornerRadius = 22
+            translateGlassView.layer.masksToBounds = true
+            translateGlassView.layer.borderWidth = 0.5
+            translateGlassView.layer.borderColor = UIColor.white.withAlphaComponent(0.22).cgColor
+        }
+        translateButtonContainer.addSubview(translateGlassView)
 
-        translateBlurView.isUserInteractionEnabled = false
-        translateCircleClip.addSubview(translateBlurView)
-
-        translateActiveFillView.backgroundColor = UIColor.white.withAlphaComponent(0.92)
-        translateActiveFillView.alpha = 0
-        translateActiveFillView.isUserInteractionEnabled = false
-        translateCircleClip.addSubview(translateActiveFillView)
+        translateLegacyActiveOverlay.backgroundColor = UIColor.white.withAlphaComponent(0.22)
+        translateLegacyActiveOverlay.alpha = 0
+        translateLegacyActiveOverlay.isUserInteractionEnabled = false
+        if #available(iOS 26.0, *) {
+            translateLegacyActiveOverlay.isHidden = true
+        }
+        translateGlassView.contentView.addSubview(translateLegacyActiveOverlay)
 
         let targetLang = AppleMusicTranslationLanguagePolicy.preferredTargetLanguage()
         switch targetLang {
         case .simplifiedChinese:
             translateButton.setTitle("\u{8BD1}", for: .normal)
-            translateButton.titleLabel?.font = .systemFont(ofSize: 17, weight: .semibold)
+            translateButton.titleLabel?.font = .systemFont(ofSize: 16.5, weight: .semibold)
         case .traditionalChinese:
             translateButton.setTitle("\u{8B6F}", for: .normal)
-            translateButton.titleLabel?.font = .systemFont(ofSize: 17, weight: .semibold)
+            translateButton.titleLabel?.font = .systemFont(ofSize: 16.5, weight: .semibold)
         case .other:
             let symbolCfg = UIImage.SymbolConfiguration(pointSize: 16, weight: .semibold)
             let img = UIImage(systemName: "translate", withConfiguration: symbolCfg)
                 ?? UIImage(systemName: "character.bubble", withConfiguration: symbolCfg)
             translateButton.setImage(img, for: .normal)
         }
+        translateButton.titleLabel?.layer.shadowColor = UIColor.white.cgColor
+        translateButton.titleLabel?.layer.shadowOffset = .zero
+        translateButton.titleLabel?.layer.shadowRadius = 4
+        translateButton.titleLabel?.layer.shadowOpacity = 0
         translateButton.addTarget(self, action: #selector(handleTranslateButtonTouchDown), for: .touchDown)
         translateButton.addTarget(self, action: #selector(handleTranslateButtonTouchCancel), for: [.touchUpOutside, .touchCancel, .touchDragExit])
         translateButton.addTarget(self, action: #selector(handleTranslateButtonTap), for: .touchUpInside)
-        translateCircleClip.addSubview(translateButton)
+        translateGlassView.contentView.addSubview(translateButton)
 
-        translateSpinner.color = UIColor.white.withAlphaComponent(0.90)
-        translateSpinner.transform = CGAffineTransform(scaleX: 0.80, y: 0.80)
+        translateSpinner.color = UIColor.white.withAlphaComponent(0.92)
+        translateSpinner.transform = CGAffineTransform(scaleX: 0.78, y: 0.78)
         translateSpinner.hidesWhenStopped = true
         translateSpinner.isUserInteractionEnabled = false
-        translateCircleClip.addSubview(translateSpinner)
+        translateGlassView.contentView.addSubview(translateSpinner)
 
-        translateToastContainer.backgroundColor = .clear
-        translateToastContainer.layer.cornerRadius = 16
-        translateToastContainer.layer.masksToBounds = true
-        translateToastContainer.layer.borderWidth = 0.5
-        translateToastContainer.layer.borderColor = UIColor.white.withAlphaComponent(0.18).cgColor
-        translateToastContainer.alpha = 0
-        translateToastContainer.isUserInteractionEnabled = false
-        view.addSubview(translateToastContainer)
-
-        translateToastContainer.addSubview(translateToastBlur)
+        translateToastView.overrideUserInterfaceStyle = .dark
+        translateToastView.alpha = 0
+        translateToastView.isUserInteractionEnabled = false
+        EeveeMarkGlassOwnView(translateToastView)
+        if #available(iOS 26.0, *) {
+            translateToastView.effect = UIGlassEffect(style: .clear)
+            translateToastView.cornerConfiguration = .capsule()
+            translateToastView.clipsToBounds = false
+        } else {
+            translateToastView.effect = UIBlurEffect(style: .systemUltraThinMaterialDark)
+            translateToastView.layer.cornerRadius = 16
+            translateToastView.layer.masksToBounds = true
+            translateToastView.layer.borderWidth = 0.5
+            translateToastView.layer.borderColor = UIColor.white.withAlphaComponent(0.18).cgColor
+        }
+        view.addSubview(translateToastView)
 
         translateToastLabel.font = .systemFont(ofSize: 13, weight: .medium)
         translateToastLabel.textColor = UIColor.white.withAlphaComponent(0.92)
         translateToastLabel.textAlignment = .center
         translateToastLabel.numberOfLines = 1
-        translateToastContainer.addSubview(translateToastLabel)
+        translateToastView.contentView.addSubview(translateToastLabel)
 
         updateTranslateButtonAppearance()
     }
@@ -281,13 +304,17 @@ final class AppleMusicLyricsViewController: UIViewController {
     private func layoutTranslateToast() {
         let text = translateToastLabel.text ?? ""
         let fit = translateToastLabel.sizeThatFits(CGSize(width: max(120, view.bounds.width - 104), height: 32))
-        let toastW = text.isEmpty ? 0 : min(view.bounds.width - 92, ceil(fit.width) + 24)
-        let toastH: CGFloat = 32
+        let toastW = text.isEmpty ? 0 : min(view.bounds.width - 92, ceil(fit.width) + 26)
+        let toastH: CGFloat = 34
         let toastX = max(16, translateButtonContainer.frame.minX - 10 - toastW)
         let toastY = translateButtonContainer.frame.midY - toastH * 0.5
-        translateToastContainer.frame = CGRect(x: toastX, y: toastY, width: toastW, height: toastH)
-        translateToastBlur.frame = translateToastContainer.bounds
-        translateToastLabel.frame = translateToastContainer.bounds.insetBy(dx: 12, dy: 0)
+        translateToastView.frame = CGRect(x: toastX, y: toastY, width: toastW, height: toastH)
+        if #available(iOS 26.0, *) {
+            translateToastView.cornerConfiguration = .capsule()
+        } else {
+            translateToastView.layer.cornerRadius = toastH * 0.5
+        }
+        translateToastLabel.frame = translateToastView.contentView.bounds.insetBy(dx: 13, dy: 0)
     }
 
     private func wireCallbacks() {
@@ -600,18 +627,18 @@ final class AppleMusicLyricsViewController: UIViewController {
     }
 
     @objc private func handleTranslateButtonTouchDown() {
-        UIView.animate(withDuration: 0.12, delay: 0, options: [.allowUserInteraction, .curveEaseOut]) {
-            self.translateButtonContainer.transform = CGAffineTransform(scaleX: 0.90, y: 0.90)
+        UIView.animate(withDuration: 0.14, delay: 0, options: [.allowUserInteraction, .curveEaseOut, .beginFromCurrentState]) {
+            self.translateButtonContainer.transform = CGAffineTransform(scaleX: 0.92, y: 0.92)
         }
     }
 
     @objc private func handleTranslateButtonTouchCancel() {
         UIView.animate(
-            withDuration: 0.24,
+            withDuration: 0.28,
             delay: 0,
-            usingSpringWithDamping: 0.72,
-            initialSpringVelocity: 0.4,
-            options: [.allowUserInteraction]
+            usingSpringWithDamping: 0.74,
+            initialSpringVelocity: 0.45,
+            options: [.allowUserInteraction, .beginFromCurrentState]
         ) {
             self.translateButtonContainer.transform = .identity
         }
@@ -724,25 +751,33 @@ final class AppleMusicLyricsViewController: UIViewController {
         } else {
             translateSpinner.stopAnimating()
         }
-        translateSpinner.color = isActiveVisual
-            ? UIColor(white: 0.12, alpha: 0.90)
-            : UIColor.white.withAlphaComponent(0.90)
+        translateSpinner.color = UIColor.white.withAlphaComponent(isActiveVisual ? 1.0 : 0.85)
 
         let apply = {
-            self.translateActiveFillView.alpha = isActiveVisual ? 1.0 : 0.0
+            if #available(iOS 26.0, *) {
+                if self.lastAppliedGlassActiveState != isActiveVisual {
+                    self.lastAppliedGlassActiveState = isActiveVisual
+                    let effect = UIGlassEffect(style: .clear)
+                    effect.isInteractive = true
+                    effect.tintColor = isActiveVisual ? UIColor.white.withAlphaComponent(0.24) : nil
+                    self.translateGlassView.effect = effect
+                }
+            } else {
+                self.translateLegacyActiveOverlay.alpha = isActiveVisual ? 1.0 : 0.0
+                self.translateGlassView.layer.borderColor = UIColor.white
+                    .withAlphaComponent(isActiveVisual ? 0.42 : 0.22)
+                    .cgColor
+            }
+
             self.translateButton.alpha = isLoading ? 0.0 : 1.0
-            let fg = isActiveVisual
-                ? UIColor(white: 0.08, alpha: 0.95)
-                : UIColor.white.withAlphaComponent(0.92)
+            let fg = UIColor.white.withAlphaComponent(isActiveVisual ? 1.0 : 0.76)
             self.translateButton.setTitleColor(fg, for: .normal)
             self.translateButton.tintColor = fg
-            self.translateCircleClip.layer.borderColor = UIColor.white
-                .withAlphaComponent(isActiveVisual ? 0.42 : 0.24)
-                .cgColor
+            self.translateButton.titleLabel?.layer.shadowOpacity = isActiveVisual ? 0.45 : 0.0
         }
 
         if animated {
-            UIView.animate(withDuration: 0.20, delay: 0, options: [.allowUserInteraction, .beginFromCurrentState], animations: apply)
+            UIView.animate(withDuration: 0.22, delay: 0, options: [.allowUserInteraction, .beginFromCurrentState], animations: apply)
         } else {
             apply()
         }
@@ -752,15 +787,15 @@ final class AppleMusicLyricsViewController: UIViewController {
         toastWorkItem?.cancel()
         translateToastLabel.text = message
         layoutTranslateToast()
-        translateToastContainer.transform = CGAffineTransform(translationX: 8, y: 0)
-        UIView.animate(withDuration: 0.22, delay: 0, options: [.curveEaseOut, .beginFromCurrentState]) {
-            self.translateToastContainer.alpha = 1.0
-            self.translateToastContainer.transform = .identity
+        translateToastView.transform = CGAffineTransform(translationX: 8, y: 0)
+        UIView.animate(withDuration: 0.24, delay: 0, options: [.curveEaseOut, .beginFromCurrentState]) {
+            self.translateToastView.alpha = 1.0
+            self.translateToastView.transform = .identity
         }
         let hideItem = DispatchWorkItem { [weak self] in
             guard let self else { return }
-            UIView.animate(withDuration: 0.26, delay: 0, options: [.curveEaseIn, .beginFromCurrentState]) {
-                self.translateToastContainer.alpha = 0.0
+            UIView.animate(withDuration: 0.28, delay: 0, options: [.curveEaseIn, .beginFromCurrentState]) {
+                self.translateToastView.alpha = 0.0
             }
         }
         toastWorkItem = hideItem
