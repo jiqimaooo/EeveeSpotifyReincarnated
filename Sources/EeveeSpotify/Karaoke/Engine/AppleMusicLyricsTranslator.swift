@@ -158,7 +158,7 @@ enum AppleMusicTranslationLanguagePolicy {
             hash ^= UInt64(byte)
             hash &*= prime
         }
-        return String(format: "v2-%016llx", hash)
+        return String(format: "v3-%016llx", hash)
     }
 }
 
@@ -167,37 +167,84 @@ enum AppleMusicTranslationLanguagePolicy {
 enum AppleMusicBilingualParser {
     private static let creditPrefixes: [String] = [
         // Common Chinese/English lyric metadata header prefixes (ASCII Unicode escapes).
-        "\u{4F5C}\u{8BCD}", // lyricist
-        "\u{4F5C}\u{66F2}", // composer
-        "\u{7F16}\u{66F2}", // arranger
-        "\u{5236}\u{4F5C}", // producer
-        "\u{7FFB}\u{8BD1}", // translator
-        "\u{6B4C}\u{8BCD}", // lyrics credit
-        "\u{6DF7}\u{97F3}", // mixing
-        "\u{6BCD}\u{5E26}", // mastering
-        "\u{5408}\u{58F0}", // backing vocals credit
-        "\u{5F55}\u{97F3}", // recording
+        "\u{4F5C}\u{8BCD}", // lyricist (zuoci)
+        "\u{4F5C}\u{66F2}", // composer (zuoqu)
+        "\u{7F16}\u{66F2}", // arranger (bianqu)
+        "\u{5236}\u{4F5C}", // producer / production (zhizuo / zhizuoren)
+        "\u{7FFB}\u{8BD1}", // translator (fanyi)
+        "\u{6B4C}\u{8BCD}", // lyrics credit (geci)
+        "\u{6DF7}\u{97F3}", // mixing (hunyin / hunyinshi)
+        "\u{6BCD}\u{5E26}", // mastering (mudai / mudaigongchengshi)
+        "\u{5408}\u{58F0}", // backing vocals (hesheng)
+        "\u{548C}\u{58F0}", // harmony / backing vocals (hesheng alt)
+        "\u{5F55}\u{97F3}", // recording (luyin / luyinshi / luyinpeng)
+        "\u{51FA}\u{54C1}", // executive producer / publisher (chupin / chupinren)
+        "\u{76D1}\u{5236}", // supervisor (jianzhi)
+        "\u{603B}\u{76D1}", // chief supervisor (zongjian)
+        "\u{914D}\u{5531}", // vocal producer (peichang)
+        "\u{5409}\u{4ED6}", // guitar (jita)
+        "\u{8D1D}\u{65AF}", // bass (beisi)
+        "\u{94A2}\u{7434}", // piano (gangqin)
+        "\u{5F26}\u{4E50}", // strings (xianyue)
+        "\u{952E}\u{76D8}", // keyboard (jianpan)
+        "\u{53D1}\u{884C}", // distribution (faxing)
+        "\u{7EDF}\u{7B79}", // coordinator (tongchou)
+        "\u{4F01}\u{5212}", // planning (qihua)
+        "\u{7248}\u{6743}", // copyright (banquan)
+        "\u{8BCD}", // short lyricist (ci)
+        "\u{66F2}", // short composer (qu)
+        "\u{8BD1}", // short translator (yi)
         "by:",
         "ti:",
         "ar:",
         "al:",
         "offset:",
+        "op",
+        "sp",
+        "lyrics",
+        "lyricist",
+        "composer",
+        "producer",
+        "arranger",
+        "mixed",
+        "mastered",
+        "recorded",
+        "vocals",
     ]
 
     static func isMetadataCreditLine(_ text: String) -> Bool {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return true }
         let lower = trimmed.lowercased()
-        for prefix in creditPrefixes {
-            if lower.hasPrefix(prefix) {
-                let rest = lower.dropFirst(prefix.count).trimmingCharacters(in: .whitespaces)
-                if prefix.hasSuffix(":") || rest.hasPrefix(":") || rest.hasPrefix("\u{FF1A}") {
-                    return true
-                }
-            }
-        }
         if lower.hasPrefix("[by:") || lower.contains("99lrc") {
             return true
+        }
+
+        // Check colon-delimited header labels such as "Producer : Name" or CJK role credits.
+        if let colonIdx = lower.firstIndex(where: { $0 == ":" || $0 == "\u{FF1A}" }) {
+            let label = lower[..<colonIdx].trimmingCharacters(in: .whitespaces)
+            let value = lower[lower.index(after: colonIdx)...].trimmingCharacters(in: .whitespaces)
+            if !label.isEmpty && !value.isEmpty && label.count <= 16 {
+                for prefix in creditPrefixes {
+                    let cleanPrefix = prefix.hasSuffix(":") ? String(prefix.dropLast()) : prefix
+                    if label == cleanPrefix || label.hasPrefix(cleanPrefix) {
+                        // Avoid matching normal lyrics like "Music: it heals me" when the prefix is English prose.
+                        let suffixAfterPrefix = label.dropFirst(cleanPrefix.count)
+                        if suffixAfterPrefix.isEmpty
+                            || suffixAfterPrefix.allSatisfy({ ch in
+                                // Allow common CJK role suffixes (person/engineer/studio/team/etc.) or "/" or spaces.
+                                ch == "/" || ch == " " || ch == "-" || ch == "&"
+                                    || ch == "\u{4EBA}" || ch == "\u{5E08}" || ch == "\u{68DA}" || ch == "\u{5BA4}"
+                                    || ch == "\u{8005}" || ch == "\u{5458}" || ch == "\u{7EC4}" || ch == "\u{5DE5}"
+                                    || ch == "\u{7A0B}" || ch == "\u{7F16}" || ch == "\u{5199}" || ch == "\u{5236}"
+                                    || ch == "\u{4F5C}" || ch == "\u{540E}" || ch == "\u{671F}" || ch == "\u{8BCD}"
+                                    || ch == "\u{66F2}" || ch == "\u{4E3B}" || ch == "\u{52A9}" || ch == "\u{7406}"
+                            }) {
+                            return true
+                        }
+                    }
+                }
+            }
         }
         return false
     }
@@ -250,7 +297,8 @@ enum AppleMusicBilingualParser {
         }
     }
 
-    /// Pairs NetEase `lrc` and `tlyric` entries by timestamp (within `timestampToleranceMs`).
+    /// Pairs NetEase `lrc` and `tlyric` entries by timestamp (exact-timestamp matches take priority
+    /// so an adjacent metadata or off-by-1ms line can never steal an exact-timestamp lyric's translation).
     static func pairNetEaseLrc(
         originalLrc: String,
         translatedLrc: String,
@@ -260,35 +308,84 @@ enum AppleMusicBilingualParser {
         let trans = parseTimedLrc(translatedLrc)
         guard !orig.isEmpty, !trans.isEmpty else { return [] }
 
-        var pairs: [BilingualLyricPair] = []
-        var transCursor = 0
+        var matchedTransForOrig = [Int?](repeating: nil, count: orig.count)
+        var usedTrans = [Bool](repeating: false, count: trans.count)
 
-        for line in orig {
-            while transCursor + 1 < trans.count && trans[transCursor].startMs < line.startMs - timestampToleranceMs {
+        // Pass 1: Lock exact timestamp matches in order first.
+        var transByMs: [Int: [Int]] = [:]
+        for (idx, line) in trans.enumerated() {
+            transByMs[line.startMs, default: []].append(idx)
+        }
+        var consumedPerMs: [Int: Int] = [:]
+        for (oIdx, oLine) in orig.enumerated() {
+            guard let candidates = transByMs[oLine.startMs] else { continue }
+            let pos = consumedPerMs[oLine.startMs, default: 0]
+            if pos < candidates.count {
+                let tIdx = candidates[pos]
+                matchedTransForOrig[oIdx] = tIdx
+                usedTrans[tIdx] = true
+                consumedPerMs[oLine.startMs] = pos + 1
+            }
+        }
+
+        // Pass 2: Match remaining unmatched lines within `timestampToleranceMs`, preferring closest pair
+        // and never stealing a translation line that is strictly closer to the following original line.
+        var transCursor = 0
+        for (oIdx, oLine) in orig.enumerated() {
+            guard matchedTransForOrig[oIdx] == nil else {
+                if let exactT = matchedTransForOrig[oIdx] {
+                    transCursor = max(transCursor, exactT + 1)
+                }
+                continue
+            }
+            while transCursor < trans.count && (usedTrans[transCursor] || trans[transCursor].startMs < oLine.startMs - timestampToleranceMs) {
                 transCursor += 1
             }
 
             var bestIndex: Int?
             var bestDiff = Int.max
-            let searchEnd = min(trans.count, transCursor + 4)
-            for idx in transCursor..<searchEnd {
-                let diff = abs(trans[idx].startMs - line.startMs)
-                if diff <= timestampToleranceMs && diff < bestDiff {
-                    bestDiff = diff
-                    bestIndex = idx
+            var inspected = 0
+            var idx = transCursor
+            while idx < trans.count && inspected < 6 {
+                if !usedTrans[idx] {
+                    inspected += 1
+                    let diff = abs(trans[idx].startMs - oLine.startMs)
+                    if diff <= timestampToleranceMs && diff < bestDiff {
+                        // Ensure the next unmatched original line isn't strictly closer to `trans[idx]`.
+                        let nextCloser: Bool = {
+                            guard oIdx + 1 < orig.count, matchedTransForOrig[oIdx + 1] == nil else { return false }
+                            return abs(trans[idx].startMs - orig[oIdx + 1].startMs) < diff
+                        }()
+                        if !nextCloser {
+                            bestDiff = diff
+                            bestIndex = idx
+                        }
+                    }
+                    if trans[idx].startMs > oLine.startMs + timestampToleranceMs {
+                        break
+                    }
                 }
+                idx += 1
             }
 
             if let matched = bestIndex {
-                let tText = trans[matched].text
-                if !tText.isEmpty && !isTriviallyIdentical(line.text, tText) {
-                    pairs.append(BilingualLyricPair(
-                        startMs: line.startMs,
-                        originalText: line.text,
-                        translatedText: tText
-                    ))
-                }
+                matchedTransForOrig[oIdx] = matched
+                usedTrans[matched] = true
                 transCursor = matched + 1
+            }
+        }
+
+        var pairs: [BilingualLyricPair] = []
+        pairs.reserveCapacity(orig.count)
+        for (oIdx, oLine) in orig.enumerated() {
+            guard let tIdx = matchedTransForOrig[oIdx] else { continue }
+            let tText = trans[tIdx].text
+            if !tText.isEmpty && !isTriviallyIdentical(oLine.text, tText) {
+                pairs.append(BilingualLyricPair(
+                    startMs: oLine.startMs,
+                    originalText: oLine.text,
+                    translatedText: tText
+                ))
             }
         }
         return pairs

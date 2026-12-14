@@ -364,23 +364,30 @@ let enLyricsLines = [
 ]
 precondition(AppleMusicTranslationLanguagePolicy.isAlreadyInTargetLanguage(lines: enLyricsLines, target: .simplifiedChinese) == false)
 
-// NetEase multi-tag LRC pairing + credit filtering.
+// NetEase multi-tag LRC pairing + credit filtering (including 3-char credits like producer at 00:00.000
+// immediately preceding a 00:00.001 opening lyric so metadata can never steal line 1's translation).
 let sampleOrigLrc = """
-[00:00.00] \u{4F5C}\u{8BCD} : Adele
-[00:08.20] Hello, it's me
+[00:00.000] \u{4F5C}\u{8BCD} : Adele
+[00:00.000] \u{5236}\u{4F5C}\u{4EBA} : Greg Kurstin
+[00:00.000] Unknown Header : Should Not Steal
+[00:00.001] Hello, it's me
 [00:12.20] I was wondering if after all these years you'd like to meet
 [00:18.20] To go over everything
 [00:24.20] Hello, can you hear me
 """
 let sampleTransLrc = """
-[00:00.00] \u{7FFB}\u{8BD1} : Test
-[00:08.20] \u{4F60}\u{597D}\u{FF0C}\u{662F}\u{6211}
+[by:tester]
+[00:00.001] \u{4F60}\u{597D}\u{FF0C}\u{662F}\u{6211}
 [00:12.20] \u{6211}\u{5728}\u{60F3}\u{8FC7}\u{4E86}\u{8FD9}\u{4E48}\u{591A}\u{5E74}\u{FF0C}\u{4F60}\u{662F}\u{5426}\u{613F}\u{610F}\u{89C1}\u{4E00}\u{9762}
 [00:18.20] \u{53BB}\u{91CD}\u{6E29}\u{8FC7}\u{53BB}\u{7684}\u{4E00}\u{5207}
 [00:24.20] \u{4F60}\u{597D}\u{FF0C}\u{4F60}\u{80FD}\u{542C}\u{89C1}\u{6211}\u{5417}
 """
 let ncmPairs = AppleMusicBilingualParser.pairNetEaseLrc(originalLrc: sampleOrigLrc, translatedLrc: sampleTransLrc)
-precondition(ncmPairs.count == 4, "credit headers must be skipped and all 4 bilingual lines paired: \(ncmPairs.count)")
+precondition(ncmPairs.count == 4, "credit headers must be skipped and exact-timestamp line 1 preserved: \(ncmPairs.count)")
+precondition(ncmPairs[0].originalText == "Hello, it's me" && ncmPairs[0].translatedText == "\u{4F60}\u{597D}\u{FF0C}\u{662F}\u{6211}")
+precondition(AppleMusicBilingualParser.isMetadataCreditLine("\u{5236}\u{4F5C}\u{4EBA} : Joey Moi/Charlie Handsome"))
+precondition(AppleMusicBilingualParser.isMetadataCreditLine("\u{6DF7}\u{97F3}\u{5E08} : Chris Lord-Alge"))
+precondition(!AppleMusicBilingualParser.isMetadataCreditLine("Last thing you said to me"))
 
 // Anti-drift aligner compensates +1800ms intro difference between Spotify and NetEase cleanly.
 let alignedWithDrift = AppleMusicTranslationAligner.align(targetLines: enLyricsLines, bilingualPairs: ncmPairs, isTimeSynced: true)
