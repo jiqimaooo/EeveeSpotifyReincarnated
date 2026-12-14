@@ -388,6 +388,23 @@ precondition(alignedWithDrift.count == 4, "expected all 4 lines aligned across +
 precondition(alignedWithDrift[0] == "\u{4F60}\u{597D}\u{FF0C}\u{662F}\u{6211}")
 precondition(alignedWithDrift[3] == "\u{4F60}\u{597D}\u{FF0C}\u{4F60}\u{80FD}\u{542C}\u{89C1}\u{6211}\u{5417}")
 
+// Two-pass bounded gap-fill recovers mistimed [00:00.001] opening line even after a 16s intro.
+let mistimedIntroTarget = [
+    KaraokeLineDto(syllables: [KaraokeSyllableDto(text: "Last thing you said to me", startMs: 16_500, endMs: 19_800, isPartOfWord: false)], startMs: 16_500, endMs: 19_800),
+    KaraokeLineDto(syllables: [KaraokeSyllableDto(text: "\"If I don't leave now, then I never will", startMs: 20_055, endMs: 23_800, isPartOfWord: false)], startMs: 20_055, endMs: 23_800),
+    KaraokeLineDto(syllables: [KaraokeSyllableDto(text: "I'll miss you, but I gotta see", startMs: 23_935, endMs: 27_100, isPartOfWord: false)], startMs: 23_935, endMs: 27_100),
+    KaraokeLineDto(syllables: [KaraokeSyllableDto(text: "How somebody good for me feels\"", startMs: 27_255, endMs: 30_000, isPartOfWord: false)], startMs: 27_255, endMs: 30_000),
+]
+let mistimedIntroPairs = [
+    BilingualLyricPair(startMs: 1, originalText: "Last thing you said to me", translatedText: "\u{5BF9}\u{6211}\u{8BF4}\u{8FC7}\u{7684}\u{6700}\u{540E}\u{4E00}\u{53E5}\u{8BDD}"),
+    BilingualLyricPair(startMs: 20_055, originalText: "If I don't leave now then I never will", translatedText: "\u{82E5}\u{4E0D}\u{7ACB}\u{523B}\u{62BD}\u{8EAB} \u{6050}\u{6015}\u{518D}\u{96BE}\u{79BB}\u{53BB}"),
+    BilingualLyricPair(startMs: 23_935, originalText: "I miss you but I gotta say", translatedText: "\u{601D}\u{5FF5}\u{7EF5}\u{957F} \u{5374}\u{4E0D}\u{5F97}\u{4E0D}\u{627F}\u{8BA4}"),
+    BilingualLyricPair(startMs: 27_255, originalText: "That somebody good for me feels", translatedText: "\u{771F}\u{6B63}\u{76F8}\u{914D}\u{7684}\u{604B}\u{4EBA} \u{4F55}\u{5176}\u{73CD}\u{8D35}"),
+]
+let recoveredIntro = AppleMusicTranslationAligner.align(targetLines: mistimedIntroTarget, bilingualPairs: mistimedIntroPairs, isTimeSynced: true)
+precondition(recoveredIntro.count == 4, "bounded gap-fill must recover [00:00.001] opening line, got \(recoveredIntro.count)")
+precondition(recoveredIntro[0] == "\u{5BF9}\u{6211}\u{8BF4}\u{8FC7}\u{7684}\u{6700}\u{540E}\u{4E00}\u{53E5}\u{8BDD}")
+
 // Wrong-song / mismatched lyrics must be rejected entirely by quality gate.
 let wrongSongPairs = [
     BilingualLyricPair(startMs: 10_000, originalText: "Completely unrelated song verse one", translatedText: "\u{5B8C}\u{5168}\u{65E0}\u{5173}\u{7684}\u{6B4C}\u{8BCD}\u{4E00}"),

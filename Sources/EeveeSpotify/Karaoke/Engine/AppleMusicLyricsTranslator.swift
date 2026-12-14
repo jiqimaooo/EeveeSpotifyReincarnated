@@ -158,7 +158,7 @@ enum AppleMusicTranslationLanguagePolicy {
             hash ^= UInt64(byte)
             hash &*= prime
         }
-        return String(format: "%016llx", hash)
+        return String(format: "v2-%016llx", hash)
     }
 }
 
@@ -601,8 +601,8 @@ enum AppleMusicTranslationAligner {
             return sorted[sorted.count / 2]
         }()
 
-        // Step 2: Monotonic forward matching with dual-anchor scoring.
-        var result: [Int: String] = [:]
+        // Step 2 (Pass 1): Monotonic forward matching with strict dual-anchor (text + time) scoring.
+        var matchedPairForTarget: [Int: Int] = [:]
         var pairCursor = 0
 
         for (tIdx, tNorm) in targetNorms.enumerated() {
@@ -651,11 +651,65 @@ enum AppleMusicTranslationAligner {
             }
 
             if let matchedIdx = bestPairIdx {
-                let translated = bilingualPairs[matchedIdx].translatedText.trimmingCharacters(in: .whitespacesAndNewlines)
-                if !translated.isEmpty && !AppleMusicBilingualParser.isTriviallyIdentical(targetLines[tIdx].plainText, translated) {
-                    result[tIdx] = translated
-                }
+                matchedPairForTarget[tIdx] = matchedIdx
                 pairCursor = matchedIdx + 1
+            }
+        }
+
+        // Step 2b (Pass 2): Bounded gap-fill between locked anchors.
+        // Recovers lines whose source timestamp was mistimed (e.g. NetEase uploading line 1 at [00:00.001]
+        // when the actual vocal begins after a 15-30s intro) without ever crossing anchored verse boundaries.
+        if isTimeSynced && !matchedPairForTarget.isEmpty {
+            let sortedAnchors = matchedPairForTarget.keys.sorted().map { (t: $0, p: matchedPairForTarget[$0]!) }
+            var gapBounds: [(tStart: Int, tEnd: Int, pStart: Int, pEnd: Int)] = []
+
+            var prevT = -1
+            var prevP = -1
+            for anchor in sortedAnchors {
+                if anchor.t > prevT + 1 && anchor.p > prevP + 1 {
+                    gapBounds.append((prevT + 1, anchor.t, prevP + 1, anchor.p))
+                }
+                prevT = anchor.t
+                prevP = anchor.p
+            }
+            if targetLines.count > prevT + 1 && bilingualPairs.count > prevP + 1 {
+                gapBounds.append((prevT + 1, targetLines.count, prevP + 1, bilingualPairs.count))
+            }
+
+            for gap in gapBounds {
+                let singleToSingle = (gap.tEnd - gap.tStart == 1) && (gap.pEnd - gap.pStart == 1)
+                let minRequiredText = singleToSingle ? 0.55 : 0.78
+                var localPCursor = gap.pStart
+
+                for tIdx in gap.tStart..<gap.tEnd {
+                    let tNorm = targetNorms[tIdx]
+                    guard !tNorm.isEmpty else { continue }
+
+                    var bestP: Int?
+                    var bestScore = 0.0
+                    for pIdx in localPCursor..<gap.pEnd {
+                        let pNorm = pairNorms[pIdx]
+                        guard !pNorm.isEmpty else { continue }
+                        let score = textSimilarity(tNorm, pNorm)
+                        if score >= minRequiredText && score > bestScore {
+                            bestScore = score
+                            bestP = pIdx
+                        }
+                    }
+
+                    if let matchedP = bestP {
+                        matchedPairForTarget[tIdx] = matchedP
+                        localPCursor = matchedP + 1
+                    }
+                }
+            }
+        }
+
+        var result: [Int: String] = [:]
+        for (tIdx, matchedIdx) in matchedPairForTarget {
+            let translated = bilingualPairs[matchedIdx].translatedText.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !translated.isEmpty && !AppleMusicBilingualParser.isTriviallyIdentical(targetLines[tIdx].plainText, translated) {
+                result[tIdx] = translated
             }
         }
 
