@@ -149,6 +149,7 @@ final class AppleMusicPlayerContainerViewController: UIViewController {
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         hasAppeared = true
+        startDisplayLinkIfNeeded()
     }
 
     override func viewWillDisappear(_ animated: Bool) {
@@ -196,6 +197,7 @@ final class AppleMusicPlayerContainerViewController: UIViewController {
             embeddedLyricsVC?.setEmbeddedChromeVisible(true, animated: false)
             embeddedLyricsVC?.setCanvasActive(true)
         } else if targetMode == .queue {
+            KaraokePlaybackTracker.shared.refreshFullQueueIfNeeded(force: true)
             queueView.update(snapshot: currentSnapshot)
             queueView.scrollToTop(animated: false)
         }
@@ -943,8 +945,8 @@ final class AppleMusicPlayerContainerViewController: UIViewController {
         connectLongPress.minimumPressDuration = 0.45
         outputButton.addGestureRecognizer(connectLongPress)
 
-        queueView.onSelectTrackAtIndex = { [weak self] index in
-            KaraokePlaybackController.shared.skipToUpcomingTrack(at: index)
+        queueView.onSelectTrack = { [weak self] index, uri in
+            KaraokePlaybackController.shared.skipToUpcomingTrack(at: index, expectedURI: uri)
             self?.queueView.scrollToTop(animated: true)
         }
         queueView.onToggleShuffle = {
@@ -1183,6 +1185,7 @@ final class AppleMusicPlayerContainerViewController: UIViewController {
     }
 
     private func presentShareSheet(trackId: String) {
+        guard presentedViewController == nil, !isDismissing, !isBeingDismissed else { return }
         guard let url = URL(string: "https://open.spotify.com/track/\(trackId)") else { return }
         let shareVC = UIActivityViewController(activityItems: [url], applicationActivities: nil)
         if let popover = shareVC.popoverPresentationController {
@@ -1193,6 +1196,7 @@ final class AppleMusicPlayerContainerViewController: UIViewController {
     }
 
     private func presentEqualizerSheet() {
+        guard presentedViewController == nil, !isDismissing, !isBeingDismissed else { return }
         let host = UIHostingController(rootView: EqualizerSettingsView())
         host.title = "equalizer".localized
         host.overrideUserInterfaceStyle = .dark
@@ -1211,6 +1215,7 @@ final class AppleMusicPlayerContainerViewController: UIViewController {
     }
 
     private func presentSpeedPitchSheet() {
+        guard presentedViewController == nil, !isDismissing, !isBeingDismissed else { return }
         let sheetVC = AppleMusicSpeedPitchSheetViewController()
         if let sheet = sheetVC.sheetPresentationController {
             sheet.detents = [.medium()]
@@ -1507,11 +1512,30 @@ final class AppleMusicPlayerContainerViewController: UIViewController {
         }
     }
 
+    private final class WeakDisplayLinkProxy: NSObject {
+        weak var target: AppleMusicPlayerContainerViewController?
+
+        init(target: AppleMusicPlayerContainerViewController) {
+            self.target = target
+        }
+
+        @objc func tick() {
+            guard let target else { return }
+            target.handleDisplayTick()
+        }
+    }
+
     private func startDisplayLinkIfNeeded() {
-        let shouldTick = (mode == .nowPlaying) && isPlayingVisual && viewIfLoaded?.window != nil
+        let shouldTick = hasAppeared
+            && !isDismissing
+            && !isBeingDismissed
+            && (mode == .nowPlaying)
+            && isPlayingVisual
+            && viewIfLoaded?.window != nil
         if shouldTick {
             if displayLink == nil {
-                let link = CADisplayLink(target: self, selector: #selector(handleDisplayTick))
+                let proxy = WeakDisplayLinkProxy(target: self)
+                let link = CADisplayLink(target: proxy, selector: #selector(WeakDisplayLinkProxy.tick))
                 link.preferredFrameRateRange = CAFrameRateRange(minimum: 15, maximum: 30, preferred: 30)
                 link.add(to: .main, forMode: .common)
                 displayLink = link
@@ -1571,29 +1595,40 @@ private extension UIColor {
 /// Coordinates presentation, mode switching, and native escape-hatch handoff for the unified Apple Music player.
 @available(iOS 15.0, *)
 final class AppleMusicPlayerPresenter {
+    private static let stateLock = NSLock()
     private static weak var activeController: AppleMusicPlayerContainerViewController?
     private static weak var capturedNowPlayingManager: NSObject?
     private static var bypassNativeUntil: CFTimeInterval = 0
 
     static var isPresented: Bool {
-        guard let controller = activeController else { return false }
+        stateLock.lock()
+        let controller = activeController
+        stateLock.unlock()
+        guard let controller else { return false }
         return controller.presentingViewController != nil || controller.isBeingPresented
     }
 
     static var isBypassingNativeInterception: Bool {
-        CACurrentMediaTime() < bypassNativeUntil
+        stateLock.lock()
+        let until = bypassNativeUntil
+        stateLock.unlock()
+        return CACurrentMediaTime() < until
     }
 
     static func registerNowPlayingManager(_ manager: NSObject) {
+        stateLock.lock()
         if capturedNowPlayingManager !== manager {
             capturedNowPlayingManager = manager
         }
+        stateLock.unlock()
     }
 
     static func clearIfActive(_ controller: AppleMusicPlayerContainerViewController) {
+        stateLock.lock()
         if activeController === controller {
             activeController = nil
         }
+        stateLock.unlock()
     }
 
     static func shouldInterceptNowPlayingForCurrentTrack() -> Bool {
@@ -1607,40 +1642,40 @@ final class AppleMusicPlayerPresenter {
     }
 
     static func present(initialMode: AppleMusicPlayerMode = .nowPlaying, from hostOverride: UIViewController? = nil) {
-        if let existing = activeController, isPresented {
+        stateLock.lock()
+        let existing = activeController
+        stateLock.unlock()
+        if let existing, existing.presentingViewController != nil || existing.isBeingPresented {
             existing.switchMode(initialMode, animated: true)
             return
         }
         guard let host = resolvePresenterHost(preferred: hostOverride),
+              host.viewIfLoaded?.window != nil,
               !host.isBeingPresented,
               !host.isBeingDismissed,
               host.presentedViewController == nil else {
             return
         }
         let controller = AppleMusicPlayerContainerViewController(initialMode: initialMode)
+        stateLock.lock()
         activeController = controller
+        stateLock.unlock()
         host.present(controller, animated: true)
     }
 
     static func openNativeNowPlayingBypassingInterception() {
+        stateLock.lock()
         bypassNativeUntil = CACurrentMediaTime() + 1.8
-        let showSel = NSSelectorFromString("setNowPlayingUIVisibleWithNavigationReason:completion:")
-        if let manager = capturedNowPlayingManager, manager.responds(to: showSel) {
-            typealias ShowFn = @convention(c) (NSObject, Selector, AnyObject?, AnyObject?) -> Void
-            unsafeBitCast(manager.method(for: showSel), to: ShowFn.self)(manager, showSel, nil, nil)
-            return
-        }
-        let expandSel = NSSelectorFromString("setExpandedUIVisibility:navigationReason:completion:")
-        if let manager = capturedNowPlayingManager, manager.responds(to: expandSel) {
-            typealias ExpandFn = @convention(c) (NSObject, Selector, Int64, AnyObject?, AnyObject?) -> Void
-            unsafeBitCast(manager.method(for: expandSel), to: ExpandFn.self)(manager, expandSel, 1, nil, nil)
+        let manager = capturedNowPlayingManager
+        stateLock.unlock()
+        if let manager, EeveeInvokeOpenNativeNowPlaying(manager) {
             return
         }
         _ = KaraokePlaybackController.shared.openInternalURI("spotify:now-playing")
     }
 
     private static func resolvePresenterHost(preferred: UIViewController?) -> UIViewController? {
-        if let preferred, preferred.presentedViewController == nil, preferred.view.window != nil {
+        if let preferred, preferred.presentedViewController == nil, preferred.viewIfLoaded?.window != nil {
             return preferred
         }
         guard var top = WindowHelper.shared.currentRootViewController else { return nil }

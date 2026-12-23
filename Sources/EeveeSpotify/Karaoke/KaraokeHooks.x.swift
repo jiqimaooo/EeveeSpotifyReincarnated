@@ -28,6 +28,14 @@ private func registerKaraokeObserverIfNeeded(on observable: AnyObject) {
         writeDebugLog("[Karaoke] registering playback observer on SPTEsperantoPlayer")
         _ = observable.perform(addSel, with: karaokeObserver)
     }
+    // Subscribe to Spotify's uncapped SPTPlayerQueue stream so Up Next displays the entire queue
+    // rather than SPTPlayerState.future's 2-track observation cap.
+    let addQueueSel = NSSelectorFromString("addPlayerQueueObserver:")
+    if observable.responds(to: addQueueSel) {
+        writeDebugLog("[Karaoke] registering full queue observer on SPTEsperantoPlayer")
+        _ = observable.perform(addQueueSel, with: karaokeObserver)
+    }
+    KaraokePlaybackTracker.shared.refreshFullQueueIfNeeded()
 }
 
 @objc final class EeveeKaraokeObserver: NSObject {
@@ -54,7 +62,9 @@ private func registerKaraokeObserverIfNeeded(on observable: AnyObject) {
 
     @objc func player(_ player: AnyObject, didEncounterError error: AnyObject) {}
     @objc func player(_ player: AnyObject, didMoveToRelativeTrack relativeIndex: Int) {}
-    @objc func player(_ player: AnyObject, queueDidChange queue: AnyObject) {}
+    @objc func player(_ player: AnyObject, queueDidChange queue: AnyObject) {
+        KaraokePlaybackTracker.shared.processQueueChange(queue: queue)
+    }
 }
 
 class KaraokePlayerServiceObserverHook: ClassHook<NSObject> {

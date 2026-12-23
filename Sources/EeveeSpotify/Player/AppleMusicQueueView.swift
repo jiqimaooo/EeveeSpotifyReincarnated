@@ -20,8 +20,9 @@ final class AppleMusicQueueView: UIView, UITableViewDataSource, UITableViewDeleg
     private var tracks: [KaraokeUpcomingTrackSnapshot] = []
     private let feedback = UIImpactFeedbackGenerator(style: .light)
     private var cacheObserver: NSObjectProtocol?
+    private var lastFooterWidth: CGFloat = 0
 
-    var onSelectTrackAtIndex: ((Int) -> Void)?
+    var onSelectTrack: ((Int, String) -> Void)?
     var onToggleShuffle: (() -> Void)?
     var onCycleRepeat: (() -> Void)?
     var onOpenNativeQueue: (() -> Void)?
@@ -137,15 +138,22 @@ final class AppleMusicQueueView: UIView, UITableViewDataSource, UITableViewDeleg
         tableView.frame = tableContainer.bounds
         emptyLabel.frame = CGRect(x: hPad, y: tableContainer.bounds.height * 0.32, width: max(120, bounds.width - hPad * 2), height: 40)
 
-        let btnSize = openNativeQueueButton.sizeThatFits(CGSize(width: bounds.width - hPad * 2, height: 32))
-        let btnW = min(bounds.width - hPad * 2, ceil(btnSize.width) + 32)
-        footerContainer.frame = CGRect(x: 0, y: 0, width: bounds.width, height: 64)
-        openNativeQueueButton.frame = CGRect(x: (bounds.width - btnW) * 0.5, y: 16, width: btnW, height: 32)
+        if abs(bounds.width - lastFooterWidth) > 0.5 {
+            lastFooterWidth = bounds.width
+            let btnSize = openNativeQueueButton.sizeThatFits(CGSize(width: bounds.width - hPad * 2, height: 32))
+            let btnW = min(bounds.width - hPad * 2, ceil(btnSize.width) + 32)
+            footerContainer.frame = CGRect(x: 0, y: 0, width: bounds.width, height: 64)
+            openNativeQueueButton.frame = CGRect(x: (bounds.width - btnW) * 0.5, y: 16, width: btnW, height: 32)
+            tableView.tableFooterView = footerContainer
+        }
     }
 
     func update(snapshot: KaraokePlaybackSnapshot) {
         let changed = tracks != snapshot.upcomingTracks
         tracks = snapshot.upcomingTracks
+
+        let baseTitle = "player_playing_next".localized
+        sectionTitleLabel.text = tracks.isEmpty ? baseTitle : "\(baseTitle) \u{00B7} \(tracks.count)"
 
         shuffleButton.isSelectedState = snapshot.isShuffling
         shuffleButton.alpha = snapshot.canToggleShuffle ? 1.0 : 0.35
@@ -183,7 +191,8 @@ final class AppleMusicQueueView: UIView, UITableViewDataSource, UITableViewDeleg
     }
 
     func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
-        guard let cell = tableView.dequeueReusableCell(withIdentifier: QueueTrackCell.reuseId, for: indexPath) as? QueueTrackCell else {
+        guard indexPath.row >= 0, indexPath.row < tracks.count,
+              let cell = tableView.dequeueReusableCell(withIdentifier: QueueTrackCell.reuseId, for: indexPath) as? QueueTrackCell else {
             return UITableViewCell()
         }
         let item = tracks[indexPath.row]
@@ -193,8 +202,10 @@ final class AppleMusicQueueView: UIView, UITableViewDataSource, UITableViewDeleg
 
     func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
         tableView.deselectRow(at: indexPath, animated: true)
+        guard indexPath.row >= 0, indexPath.row < tracks.count else { return }
         feedback.impactOccurred(intensity: 0.6)
-        onSelectTrackAtIndex?(indexPath.row)
+        let track = tracks[indexPath.row]
+        onSelectTrack?(indexPath.row, track.trackURI)
     }
 
     @objc private func handleShuffleTap() {
@@ -317,6 +328,10 @@ final class AppleMusicQueueView: UIView, UITableViewDataSource, UITableViewDeleg
             artistLabel.text = track.artist
             boundArtworkURL = track.artworkURL
             boundTrackId = track.trackId
+            let cfg = UIImage.SymbolConfiguration(pointSize: 12, weight: .semibold)
+            let symbolName = track.isManuallyQueued ? "text.line.first.and.arrowtriangle.forward" : "play.fill"
+            chevronIcon.image = UIImage(systemName: symbolName, withConfiguration: cfg)?.withRenderingMode(.alwaysTemplate)
+            chevronIcon.tintColor = UIColor.white.withAlphaComponent(track.isManuallyQueued ? 0.68 : 0.32)
 
             if let cached = EeveeArtworkCache.shared.cachedImage(urlString: track.artworkURL, trackId: track.trackId) {
                 coverImageView.image = cached

@@ -34,6 +34,7 @@ final class KaraokeOverlayPresenter {
         }
 
         guard let host = resolvePresenterHost(preferred: hostOverride),
+              host.viewIfLoaded?.window != nil,
               !host.isBeingPresented,
               !host.isBeingDismissed,
               host.presentedViewController == nil else {
@@ -87,7 +88,7 @@ final class KaraokeOverlayPresenter {
     }
 
     private static func resolvePresenterHost(preferred: UIViewController?) -> UIViewController? {
-        if let preferred, preferred.presentedViewController == nil, preferred.view.window != nil {
+        if let preferred, preferred.presentedViewController == nil, preferred.viewIfLoaded?.window != nil {
             return preferred
         }
         return topVC()

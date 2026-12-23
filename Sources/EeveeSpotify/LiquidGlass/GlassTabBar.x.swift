@@ -2053,12 +2053,12 @@ class LinkDispatcherHook: ClassHook<NSObject> {
         CustomTabs.capture(target, "setMainUILoaded")
     }
 
-    func navigateToURI(_ uri: NSURL, options: Int64, interactionID: AnyObject?) {
+    func navigateToURI(_ uri: NSURL?, options: Int64, interactionID: AnyObject?) {
         CustomTabs.capture(target, "navigation")
         orig.navigateToURI(uri, options: options, interactionID: interactionID)
     }
 
-    func navigateToURI(_ uri: NSURL, options: Int64, reason: AnyObject?, completionHandler: AnyObject?, resultHandler: AnyObject?) {
+    func navigateToURI(_ uri: NSURL?, options: Int64, reason: AnyObject?, completionHandler: AnyObject?, resultHandler: AnyObject?) {
         CustomTabs.capture(target, "navigation")
         orig.navigateToURI(uri, options: options, reason: reason, completionHandler: completionHandler, resultHandler: resultHandler)
     }

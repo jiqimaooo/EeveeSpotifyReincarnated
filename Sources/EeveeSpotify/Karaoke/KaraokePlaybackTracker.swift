@@ -1,3 +1,4 @@
+import EeveeSpotifyC
 import Foundation
 import MediaPlayer
 import ObjectiveC.runtime
@@ -9,9 +10,11 @@ extension Notification.Name {
 struct KaraokeUpcomingTrackSnapshot: Equatable {
     var trackId: String?
     var trackURI: String
+    var uid: String? = nil
     var title: String
     var artist: String
     var artworkURL: String?
+    var isManuallyQueued: Bool = false
 }
 
 struct KaraokePlaybackSnapshot: Equatable {
@@ -79,6 +82,8 @@ final class KaraokePlaybackTracker {
     private var lastCanToggleRepeat: Bool = true
     private var lastUpcomingTracks: [KaraokeUpcomingTrackSnapshot] = []
     private var lastUpcomingTrackObjects: [AnyObject] = []
+    private var hasReceivedFullQueue: Bool = false
+    private var lastFullQueueFetchStamp: TimeInterval = 0
     private var lastTrackId: String?
     // Only ever set from the player observer, unlike lastTrackId (which a lyrics fetch also sets).
     private var observedTrackId: String?
@@ -118,11 +123,13 @@ final class KaraokePlaybackTracker {
         queue.async {
             self.esperantoPlayerRef = player
         }
-        // Pull initial state synchronously if available so opening the overlay immediately has metadata.
-        let stateSel = NSSelectorFromString("state")
-        if player.responds(to: stateSel),
-           let stateObj = player.perform(stateSel)?.takeUnretainedValue() {
-            processStateChange(state: stateObj)
+        // Pull initial state inside an autoreleasepool so background callers never leak autoreleased state.
+        autoreleasepool {
+            let stateSel = NSSelectorFromString("state")
+            if player.responds(to: stateSel),
+               let stateObj = player.perform(stateSel)?.takeUnretainedValue() {
+                processStateChange(state: stateObj)
+            }
         }
     }
 
@@ -130,10 +137,64 @@ final class KaraokePlaybackTracker {
         queue.sync { esperantoPlayerRef }
     }
 
-    func upcomingTrackObject(at index: Int) -> AnyObject? {
+    func upcomingTrackObject(at index: Int, expectedURI: String? = nil) -> AnyObject? {
         queue.sync {
             guard index >= 0, index < lastUpcomingTrackObjects.count else { return nil }
+            if let expectedURI, !expectedURI.isEmpty, index < lastUpcomingTracks.count,
+               lastUpcomingTracks[index].trackURI != expectedURI {
+                if let matchedIdx = lastUpcomingTracks.firstIndex(where: { $0.trackURI == expectedURI }),
+                   matchedIdx < lastUpcomingTrackObjects.count {
+                    return lastUpcomingTrackObjects[matchedIdx]
+                }
+                return nil
+            }
             return lastUpcomingTrackObjects[index]
+        }
+    }
+
+    /// Processes a full `SPTPlayerQueue` payload (from `addPlayerQueueObserver:` or `fetchQueue:on:`)
+    /// or a high-cap `SPTPlayerState` fallback, replacing the 2-track preview from `state.future`.
+    func processQueueChange(queue queueObj: AnyObject) {
+        let rawList: Any? = {
+            if queueObj.responds(to: NSSelectorFromString("nextTracks")) {
+                return queueObj.value(forKey: "nextTracks")
+            }
+            if queueObj.responds(to: NSSelectorFromString("future")) {
+                return queueObj.value(forKey: "future")
+            }
+            return nil
+        }()
+        guard let extracted = extractUpcomingTracks(from: rawList, maxCount: 120) else { return }
+
+        queue.async {
+            let changed = (!self.hasReceivedFullQueue) || (self.lastUpcomingTracks != extracted.snapshots)
+            self.hasReceivedFullQueue = true
+            self.lastUpcomingTracks = extracted.snapshots
+            self.lastUpcomingTrackObjects = extracted.objects
+            if changed {
+                DispatchQueue.main.async {
+                    NotificationCenter.default.post(name: .eeveeKaraokePlaybackStateChanged, object: nil)
+                }
+            }
+        }
+    }
+
+    /// Actively fetches the uncapped Up Next queue from `SPTEsperantoPlayer` so the queue sheet
+    /// always displays all upcoming tracks immediately (throttled to avoid redundant IPC bursts).
+    func refreshFullQueueIfNeeded(force: Bool = false) {
+        let shouldFetch: (AnyObject?, Bool) = queue.sync {
+            let now = uptimeSec()
+            if !force && (now - lastFullQueueFetchStamp) < 0.35 {
+                return (nil, false)
+            }
+            guard let player = esperantoPlayerRef else { return (nil, false) }
+            lastFullQueueFetchStamp = now
+            return (player, true)
+        }
+        guard shouldFetch.1, let player = shouldFetch.0 else { return }
+        _ = EeveeFetchQueueEsperanto(player) { [weak self] queueObj in
+            guard let self, let queueObj = queueObj as AnyObject? else { return }
+            self.processQueueChange(queue: queueObj)
         }
     }
 
@@ -244,7 +305,9 @@ final class KaraokePlaybackTracker {
             self.lastCanSkipPrevious = !disallowSkipPrev
             self.lastCanToggleShuffle = !disallowShuffle
             self.lastCanToggleRepeat = !(disallowRepCtx && disallowRepTrk)
-            if let upcomingExtracted {
+            // Keep the full SPTPlayerQueue list intact once received; only use state.future (2-track cap)
+            // as an initial fallback before the first full queue update arrives.
+            if let upcomingExtracted, !self.hasReceivedFullQueue {
                 self.lastUpcomingTracks = upcomingExtracted.snapshots
                 self.lastUpcomingTrackObjects = upcomingExtracted.objects
             }
@@ -372,6 +435,11 @@ final class KaraokePlaybackTracker {
                 || self.lastSaveTrackURI != previousSaveTrackURI
                 || self.lastUpcomingTracks != previousUpcoming
 
+            if trackChanged || self.lastIsShuffling != previousShuffling || self.lastRepeatMode != previousRepeatMode {
+                DispatchQueue.main.async {
+                    self.refreshFullQueueIfNeeded(force: false)
+                }
+            }
             if trackChanged {
                 KaraokeLyricsStore.shared.notify()
             }
@@ -518,8 +586,9 @@ final class KaraokePlaybackTracker {
             )
         }
 
-        // Fill any missing title/artist/duration from MPNowPlayingInfoCenter.
-        guard base.trackTitle.isEmpty || base.artistName.isEmpty || base.durationMs <= 0 else {
+        // Fill any missing title/artist/duration from MPNowPlayingInfoCenter on the main thread only.
+        guard Thread.isMainThread,
+              base.trackTitle.isEmpty || base.artistName.isEmpty || base.durationMs <= 0 else {
             return base
         }
         var enriched = base
@@ -665,31 +734,42 @@ final class KaraokePlaybackTracker {
         return nil
     }
 
-    private func extractUpcomingTracks(from rawFuture: Any?) -> (snapshots: [KaraokeUpcomingTrackSnapshot], objects: [AnyObject])? {
+    private func extractUpcomingTracks(
+        from rawFuture: Any?,
+        maxCount: Int = 120
+    ) -> (snapshots: [KaraokeUpcomingTrackSnapshot], objects: [AnyObject])? {
         guard let array = rawFuture as? [AnyObject] else { return nil }
         var snapshots: [KaraokeUpcomingTrackSnapshot] = []
         var objects: [AnyObject] = []
-        let limit = min(40, array.count)
+        let limit = min(max(1, maxCount), array.count)
         snapshots.reserveCapacity(limit)
         objects.reserveCapacity(limit)
-        for item in array.prefix(limit) {
+        for item in array {
+            if snapshots.count >= limit { break }
             if safeBool(on: item, key: "spt_isHidden") == true
                 || safeBool(on: item, key: "spt_trackIsDelimiter") == true
-                || safeBool(on: item, key: "spt_trackIsMetaTrack") == true {
+                || safeBool(on: item, key: "spt_trackIsMetaTrack") == true
+                || safeBool(on: item, key: "spt_isAdvertisement") == true {
                 continue
             }
             let meta = extractTrackMetadata(from: item)
             guard !meta.title.isEmpty else { continue }
             let uri = safeURIString(on: item, key: "URI") ?? ""
+            let uid = safeURIString(on: item, key: "UID")
             let tid: String? = uri.hasPrefix("spotify:track:")
                 ? String(uri.dropFirst("spotify:track:".count))
                 : nil
+            let manuallyQueued = (safeBool(on: item, key: "spt_wasManuallyQueued") == true)
+                || (safeBool(on: item, key: "spt_isQueued") == true)
+                || (safeURIString(on: item, key: "provider") == "queue")
             snapshots.append(KaraokeUpcomingTrackSnapshot(
                 trackId: tid,
                 trackURI: uri,
+                uid: uid,
                 title: meta.title,
                 artist: meta.artist,
-                artworkURL: meta.artworkURL
+                artworkURL: meta.artworkURL,
+                isManuallyQueued: manuallyQueued
             ))
             objects.append(item)
         }
@@ -716,6 +796,11 @@ final class KaraokePlaybackTracker {
         if out.title.isEmpty, trackObj.responds(to: NSSelectorFromString("trackTitle")),
            let t = trackObj.value(forKey: "trackTitle") as? String {
             out.title = t
+        }
+        if trackObj.responds(to: NSSelectorFromString("spt_artistsString")),
+           let multi = trackObj.value(forKey: "spt_artistsString") as? String,
+           !multi.isEmpty {
+            out.artist = multi
         }
         if out.artist.isEmpty, trackObj.responds(to: NSSelectorFromString("artistTitle")),
            let a = trackObj.value(forKey: "artistTitle") as? String {

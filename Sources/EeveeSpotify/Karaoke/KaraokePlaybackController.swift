@@ -115,52 +115,27 @@ final class PlayerSleepTimer {
 final class KaraokePlaybackController {
     static let shared = KaraokePlaybackController()
 
+    private let dispatcherLock = NSLock()
     private weak var capturedLinkDispatcher: NSObject?
-    private static let navigateShortSel = NSSelectorFromString("navigateToURI:options:interactionID:")
-    private static let navigateFullSel = NSSelectorFromString("navigateToURI:options:reason:completionHandler:resultHandler:")
 
     private init() {}
 
     func registerLinkDispatcher(_ dispatcher: NSObject) {
+        dispatcherLock.lock()
         if capturedLinkDispatcher !== dispatcher {
             capturedLinkDispatcher = dispatcher
         }
+        dispatcherLock.unlock()
     }
 
     @discardableResult
     func openInternalURI(_ uriString: String) -> Bool {
-        guard let url = URL(string: uriString),
-              let dispatcher = capturedLinkDispatcher else {
-            return false
-        }
-        if dispatcher.responds(to: Self.navigateShortSel) {
-            typealias Navigate = @convention(c) (NSObject, Selector, NSURL, Int64, AnyObject?) -> Void
-            unsafeBitCast(dispatcher.method(for: Self.navigateShortSel), to: Navigate.self)(
-                dispatcher, Self.navigateShortSel, url as NSURL, 0, nil
-            )
-            return true
-        }
-        if dispatcher.responds(to: Self.navigateFullSel) {
-            let reason: AnyObject? = {
-                guard let reasonClass = NSClassFromString("SPTUBINavigationReason") else { return nil }
-                let allocSel = NSSelectorFromString("alloc")
-                let initSel = NSSelectorFromString("initWithSourceApplication:interactionID:")
-                guard reasonClass.responds(to: allocSel), reasonClass.instancesRespond(to: initSel) else { return nil }
-                guard let msgSend = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "objc_msgSend") else { return nil }
-                typealias AllocFn = @convention(c) (AnyClass, Selector) -> Unmanaged<AnyObject>
-                let raw = unsafeBitCast(msgSend, to: AllocFn.self)(reasonClass, allocSel)
-                typealias InitFn = @convention(c) (Unmanaged<AnyObject>, Selector, AnyObject?, AnyObject?) -> Unmanaged<AnyObject>?
-                guard let result = unsafeBitCast(msgSend, to: InitFn.self)(raw, initSel, nil, nil) else { return nil }
-                return result.takeRetainedValue()
-            }()
-            guard let reason else { return false }
-            typealias Navigate = @convention(c) (NSObject, Selector, NSURL, Int64, AnyObject?, AnyObject?, AnyObject?) -> Void
-            unsafeBitCast(dispatcher.method(for: Self.navigateFullSel), to: Navigate.self)(
-                dispatcher, Self.navigateFullSel, url as NSURL, 0, reason, nil, nil
-            )
-            return true
-        }
-        return false
+        guard let url = URL(string: uriString) else { return false }
+        dispatcherLock.lock()
+        let dispatcher = capturedLinkDispatcher
+        dispatcherLock.unlock()
+        guard let dispatcher else { return false }
+        return EeveeInvokeOpenInternalURI(dispatcher, url)
     }
 
     @discardableResult
@@ -260,9 +235,9 @@ final class KaraokePlaybackController {
     }
 
     @discardableResult
-    func skipToUpcomingTrack(at index: Int) -> Bool {
+    func skipToUpcomingTrack(at index: Int, expectedURI: String? = nil) -> Bool {
         guard let player = KaraokePlaybackTracker.shared.activeEsperantoPlayer(),
-              let trackObj = KaraokePlaybackTracker.shared.upcomingTrackObject(at: index) else {
+              let trackObj = KaraokePlaybackTracker.shared.upcomingTrackObject(at: index, expectedURI: expectedURI) else {
             return false
         }
         return EeveeInvokeSkipToTrackEsperanto(player, trackObj)

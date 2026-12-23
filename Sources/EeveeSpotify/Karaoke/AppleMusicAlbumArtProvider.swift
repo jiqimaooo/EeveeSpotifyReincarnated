@@ -4,10 +4,26 @@ import UIKit
 /// Keeps the Apple Music fluid background & player cover in sync with the active track's artwork
 /// across track switches, strictly guarded against stale artwork from rapid next/previous skips.
 final class AppleMusicAlbumArtProvider {
+    private static let cacheLock = NSLock()
     private static var cachedTrackId: String?
     private static var cachedArtworkURL: String?
     private static var cachedImage: UIImage?
     private static var cachedColors: [UIColor] = []
+
+    private static func readCachedSnapshot() -> (trackId: String?, artworkURL: String?, image: UIImage?, colors: [UIColor]) {
+        cacheLock.lock()
+        defer { cacheLock.unlock() }
+        return (cachedTrackId, cachedArtworkURL, cachedImage, cachedColors)
+    }
+
+    private static func writeCachedSnapshot(trackId: String?, artworkURL: String?, image: UIImage, colors: [UIColor]) {
+        cacheLock.lock()
+        cachedTrackId = trackId
+        cachedArtworkURL = artworkURL
+        cachedImage = image
+        cachedColors = colors
+        cacheLock.unlock()
+    }
 
     private var currentTrackId: String?
     private var currentArtworkURL: String?
@@ -24,25 +40,20 @@ final class AppleMusicAlbumArtProvider {
     static func immediateArtworkForCurrentTrack() -> (image: UIImage, colors: [UIColor])? {
         let snap = KaraokePlaybackTracker.shared.snapshot()
         let trackId = snap.trackId
-        if let trackId, trackId == cachedTrackId, snap.artworkURL == cachedArtworkURL, let image = cachedImage {
-            return (image, cachedColors)
+        let cached = readCachedSnapshot()
+        if let trackId, trackId == cached.trackId, snap.artworkURL == cached.artworkURL, let image = cached.image {
+            return (image, cached.colors)
         }
         if let persisted = EeveeArtworkCache.shared.cachedImage(urlString: snap.artworkURL, trackId: trackId) {
             let colors = AlbumArtColorExtractor.dominantColors(from: persisted, count: 4)
-            cachedTrackId = trackId
-            cachedArtworkURL = snap.artworkURL
-            cachedImage = persisted
-            cachedColors = colors
+            writeCachedSnapshot(trackId: trackId, artworkURL: snap.artworkURL, image: persisted, colors: colors)
             return (persisted, colors)
         }
         // Only accept MPNowPlayingInfoCenter when its title matches the current track (never cache stale art).
         if let verified = AlbumArtLocator.currentAlbumArt(matchingTitle: snap.trackTitle, allowUnverifiedFallback: false) {
             EeveeArtworkCache.shared.store(verified, urlString: snap.artworkURL, trackId: trackId, notify: false)
             let colors = AlbumArtColorExtractor.dominantColors(from: verified, count: 4)
-            cachedTrackId = trackId
-            cachedArtworkURL = snap.artworkURL
-            cachedImage = verified
-            cachedColors = colors
+            writeCachedSnapshot(trackId: trackId, artworkURL: snap.artworkURL, image: verified, colors: colors)
             return (verified, colors)
         }
         return nil
@@ -80,11 +91,12 @@ final class AppleMusicAlbumArtProvider {
 
     func start(skipInitialLoadIfAlreadySeeded: Bool = false) {
         let snap = KaraokePlaybackTracker.shared.snapshot()
+        let cached = Self.readCachedSnapshot()
         if skipInitialLoadIfAlreadySeeded,
            let trackId = snap.trackId,
-           trackId == Self.cachedTrackId,
-           snap.artworkURL == Self.cachedArtworkURL,
-           Self.cachedImage != nil {
+           trackId == cached.trackId,
+           snap.artworkURL == cached.artworkURL,
+           cached.image != nil {
             currentTrackId = trackId
             currentArtworkURL = snap.artworkURL
             currentTrackTitle = snap.trackTitle
@@ -171,10 +183,7 @@ final class AppleMusicAlbumArtProvider {
                 }
                 self.lastDeliveredTrackId = trackId
                 self.lastDeliveredArtworkKey = artKey
-                Self.cachedTrackId = trackId
-                Self.cachedArtworkURL = artworkURL
-                Self.cachedImage = image
-                Self.cachedColors = colors
+                Self.writeCachedSnapshot(trackId: trackId, artworkURL: artworkURL, image: image, colors: colors)
                 self.onArtworkUpdated?(image, colors)
             }
         }

@@ -45,7 +45,7 @@ final class AppleMusicFluidBackgroundView: UIView {
     private var glassOverlay: UIVisualEffectView?
 
     private var isVisible = false
-    private var isInForeground = UIApplication.shared.applicationState != .background
+    private var isInForeground = UIApplication.shared.applicationState == .active
     private var backgroundStyle: KaraokeBackgroundStyle = .fluidArtwork
     private var pendingInitialArtwork: UIImage?
     private var pendingTransitionArtwork: UIImage?
@@ -353,6 +353,10 @@ final class AppleMusicFluidBackgroundView: UIView {
             stateLock.lock()
             allowsGPUWork = allowed
             stateLock.unlock()
+            if !allowed {
+                // Drain any in-flight off-main texture upload before iOS suspends GPU execution.
+                textureQueue.sync {}
+            }
         }
 
         private func isGPUWorkAllowed() -> Bool {

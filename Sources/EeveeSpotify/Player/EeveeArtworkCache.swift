@@ -31,21 +31,22 @@ final class EeveeArtworkCache {
         return URLSession(configuration: cfg)
     }()
 
-    private lazy var cacheDirectory: URL? = {
-        guard let base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first else {
-            return nil
-        }
-        // Versioned directory automatically discards any stale v1 artwork cached before title-match verification.
-        let legacyDir = base.appendingPathComponent("EeveeArtworkCache", isDirectory: true)
-        if FileManager.default.fileExists(atPath: legacyDir.path) {
-            try? FileManager.default.removeItem(at: legacyDir)
-        }
-        let dir = base.appendingPathComponent("EeveeArtworkCache_v2", isDirectory: true)
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        return dir
-    }()
+    private let cacheDirectory: URL?
 
     private init() {
+        let base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
+        let dir = base?.appendingPathComponent("EeveeArtworkCache_v2", isDirectory: true)
+        if let dir {
+            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        }
+        self.cacheDirectory = dir
+
+        let legacyDir = base?.appendingPathComponent("EeveeArtworkCache", isDirectory: true)
+        ioQueue.async {
+            if let legacyDir, FileManager.default.fileExists(atPath: legacyDir.path) {
+                try? FileManager.default.removeItem(at: legacyDir)
+            }
+        }
         ioQueue.asyncAfter(deadline: .now() + 8.0) { [weak self] in
             self?.trimDiskCacheIfNeeded()
         }
@@ -299,8 +300,10 @@ final class EeveeArtworkCache {
 
     private func imageCost(_ image: UIImage) -> Int {
         if let cg = image.cgImage {
-            return cg.bytesPerRow * cg.height
+            return max(0, min(64 * 1024 * 1024, cg.bytesPerRow * cg.height))
         }
-        return Int(image.size.width * image.size.height * 4)
+        let bytes = image.size.width * image.size.height * 4.0
+        guard bytes.isFinite, bytes > 0 else { return 0 }
+        return Int(min(bytes, Double(64 * 1024 * 1024)))
     }
 }

@@ -134,6 +134,133 @@ BOOL EeveeInvokeSetRepeatEsperanto(id target, NSInteger repeatMode) {
     return YES;
 }
 
+static id EeveeMakeNavigationReason(void) {
+    Class reasonClass = NSClassFromString(@"SPTUBINavigationReason");
+    if (!reasonClass) return nil;
+    SEL passSel = NSSelectorFromString(@"passthrough");
+    if ([reasonClass respondsToSelector:passSel]) {
+        typedef id (*ClsFn)(Class, SEL);
+        id r = ((ClsFn)objc_msgSend)(reasonClass, passSel);
+        if (r) return r;
+    }
+    SEL unkSel = NSSelectorFromString(@"unknown");
+    if ([reasonClass respondsToSelector:unkSel]) {
+        typedef id (*ClsFn)(Class, SEL);
+        id r = ((ClsFn)objc_msgSend)(reasonClass, unkSel);
+        if (r) return r;
+    }
+    SEL initSel = NSSelectorFromString(@"initWithSourceApplication:interactionID:");
+    if ([reasonClass instancesRespondToSelector:initSel]) {
+        typedef id (*InitFn)(id, SEL, id, id);
+        return ((InitFn)objc_msgSend)([reasonClass alloc], initSel, nil, nil);
+    }
+    return nil;
+}
+
+BOOL EeveeFetchQueueEsperanto(id target, void (^completion)(id _Nullable queue)) {
+    if (!target || !completion) return NO;
+    // Verified on Spotify 9.2.6:
+    // -[SPTEsperantoPlayer fetchQueue:on:] -> v32@0:8@?<v@?@"<SPTPlayerQueue>">16@"OS_dispatch_queue"24
+    SEL fetchQueueSel = NSSelectorFromString(@"fetchQueue:on:");
+    if ([target respondsToSelector:fetchQueueSel]) {
+        typedef void (*FetchQueueFn)(id, SEL, void (^)(id), dispatch_queue_t);
+        void (^cb)(id) = ^(id queue) {
+            completion(queue);
+        };
+        ((FetchQueueFn)objc_msgSend)(target, fetchQueueSel, cb, dispatch_get_main_queue());
+        return YES;
+    }
+    // Fallback verified on Spotify 9.2.6:
+    // -[SPTEsperantoPlayer fetchState:reverseCap:futureCap:on:] -> v48@0:8@?<v@?@"SPTPlayerState">16Q24Q32@"OS_dispatch_queue"40
+    SEL fetchStateSel = NSSelectorFromString(@"fetchState:reverseCap:futureCap:on:");
+    if ([target respondsToSelector:fetchStateSel]) {
+        typedef void (*FetchStateFn)(id, SEL, void (^)(id), NSUInteger, NSUInteger, dispatch_queue_t);
+        void (^cb)(id) = ^(id state) {
+            completion(state);
+        };
+        ((FetchStateFn)objc_msgSend)(target, fetchStateSel, cb, 2, 100, dispatch_get_main_queue());
+        return YES;
+    }
+    return NO;
+}
+
+BOOL EeveeInvokeOpenNativeNowPlaying(id manager) {
+    if (!manager) return NO;
+    id reason = EeveeMakeNavigationReason();
+    if (!reason) return NO;
+    // Verified on Spotify 9.2.6:
+    // - setNowPlayingUIVisibleWithNavigationReason:completion: (v32@0:8@"SPTUBINavigationReason"16@?<v@?>24)
+    // - setExpandedUIVisibility:navigationReason:completion:    (v40@0:8q16@"SPTUBINavigationReason"24@?<v@?>32)
+    //   where visibility 0 = visible/expanded, 1 = hidden/dismissed; must run on main thread.
+    SEL showSel = NSSelectorFromString(@"setNowPlayingUIVisibleWithNavigationReason:completion:");
+    SEL expandSel = NSSelectorFromString(@"setExpandedUIVisibility:navigationReason:completion:");
+    BOOL canShow = [manager respondsToSelector:showSel];
+    BOOL canExpand = [manager respondsToSelector:expandSel];
+    if (!canShow && !canExpand) return NO;
+
+    dispatch_block_t invoke = ^{
+        @try {
+            if (canShow) {
+                typedef void (*ShowFn)(id, SEL, id, void (^)(void));
+                ((ShowFn)objc_msgSend)(manager, showSel, reason, nil);
+            } else if (canExpand) {
+                typedef void (*ExpandFn)(id, SEL, long long, id, void (^)(void));
+                ((ExpandFn)objc_msgSend)(manager, expandSel, 0, reason, nil);
+            }
+        } @catch (NSException *e) {
+            (void)e;
+        }
+    };
+    if ([NSThread isMainThread]) {
+        invoke();
+    } else {
+        dispatch_async(dispatch_get_main_queue(), invoke);
+    }
+    return YES;
+}
+
+BOOL EeveeInvokeOpenInternalURI(id dispatcher, NSURL *url) {
+    if (!dispatcher || !url) return NO;
+    SEL shortSel = NSSelectorFromString(@"navigateToURI:options:interactionID:");
+    SEL fullSel = NSSelectorFromString(@"navigateToURI:options:reason:completionHandler:resultHandler:");
+    BOOL hasShort = [dispatcher respondsToSelector:shortSel];
+    BOOL hasFull = [dispatcher respondsToSelector:fullSel];
+    if (!hasShort && !hasFull) return NO;
+
+    id reason = hasFull ? EeveeMakeNavigationReason() : nil;
+    if (!hasShort && !reason) return NO;
+
+    dispatch_block_t invoke = ^{
+        @try {
+            if (hasShort) {
+                typedef void (*NavShortFn)(id, SEL, NSURL *, long long, id);
+                ((NavShortFn)objc_msgSend)(dispatcher, shortSel, url, 0, nil);
+            } else if (hasFull) {
+                typedef void (*NavFullFn)(id, SEL, NSURL *, long long, id, id, id);
+                ((NavFullFn)objc_msgSend)(dispatcher, fullSel, url, 0, reason, nil, nil);
+            }
+        } @catch (NSException *e) {
+            (void)e;
+        }
+    };
+    if ([NSThread isMainThread]) {
+        invoke();
+    } else {
+        dispatch_async(dispatch_get_main_queue(), invoke);
+    }
+    return YES;
+}
+
+void EeveeInvokeBoolCompletionBlock(id _Nullable block, BOOL value) {
+    if (!block) return;
+    @try {
+        void (^typed)(BOOL) = (void (^)(BOOL))block;
+        typed(value);
+    } @catch (NSException *e) {
+        (void)e;
+    }
+}
+
 BOOL EeveeSetMainInfoValue(NSString *key, id value) {
     @try {
         id info = (__bridge id)CFBundleGetInfoDictionary(CFBundleGetMainBundle());

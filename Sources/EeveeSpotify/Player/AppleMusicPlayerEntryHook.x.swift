@@ -17,17 +17,18 @@ class EeveeImageLoaderCacheHook: ClassHook<NSObject> {
     typealias Group = EeveeImageLoaderCacheGroup
     static let targetName = "SPTImageLoaderImplementation"
 
+    // Verified on Spotify 9.2.6: v48@0:8@16@24@32@40 (startTime is NSDate *, NOT Double).
     func dispatchSuccessCallbackWithImage(
         _ image: UIImage?,
         forURL url: NSURL?,
-        startTime: Double,
+        startTime: AnyObject?,
         context: AnyObject?
     ) {
         orig.dispatchSuccessCallbackWithImage(image, forURL: url, startTime: startTime, context: context)
         guard let image, let rawURL = url?.absoluteString, !rawURL.isEmpty else { return }
         let w = image.size.width * image.scale
         let h = image.size.height * image.scale
-        guard w >= 120, h >= 120, abs(w - h) <= max(w, h) * 0.15 else { return }
+        guard w.isFinite, h.isFinite, w >= 120, h >= 120, abs(w - h) <= max(w, h) * 0.15 else { return }
         let lower = rawURL.lowercased()
         guard lower.hasPrefix("spotify:image:")
             || lower.contains("scdn.co/image/")
@@ -107,7 +108,11 @@ class AppleMusicNowPlayingManagerHook: ClassHook<NSObject> {
     typealias Group = AppleMusicPlayerManagerGroup
     static let targetName = "_TtC19NowPlaying_ViewImpl31NowPlayingManagerImplementation"
 
-    func setNowPlayingUIVisibleWithNavigationReason(_ reason: AnyObject?, completion: (() -> Void)?) {
+    // Verified on Spotify 9.2.6: v32@0:8@"SPTUBINavigationReason"16@?<v@?>24
+    func setNowPlayingUIVisibleWithNavigationReason(
+        _ reason: AnyObject?,
+        completion: (@convention(block) () -> Void)?
+    ) {
         if #available(iOS 15.0, *) {
             AppleMusicPlayerPresenter.registerNowPlayingManager(target)
             if AppleMusicPlayerPresenter.shouldInterceptNowPlayingForCurrentTrack() {
@@ -119,7 +124,12 @@ class AppleMusicNowPlayingManagerHook: ClassHook<NSObject> {
         orig.setNowPlayingUIVisibleWithNavigationReason(reason, completion: completion)
     }
 
-    func setExpandedUIVisibility(_ visibility: Int64, navigationReason reason: AnyObject?, completion: (() -> Void)?) {
+    // Verified on Spotify 9.2.6: v40@0:8q16@"SPTUBINavigationReason"24@?<v@?>32
+    func setExpandedUIVisibility(
+        _ visibility: Int64,
+        navigationReason reason: AnyObject?,
+        completion: (@convention(block) () -> Void)?
+    ) {
         if #available(iOS 15.0, *) {
             AppleMusicPlayerPresenter.registerNowPlayingManager(target)
         }
@@ -150,6 +160,7 @@ class AppleMusicLinkDispatcherCaptureHook: ClassHook<NSObject> {
            isPureNowPlayingURI(uri),
            AppleMusicPlayerPresenter.shouldInterceptNowPlayingForCurrentTrack() {
             presentUnifiedPlayerOnMain()
+            EeveeInvokeBoolCompletionBlock(completionHandler, true)
             return
         }
         orig.navigateToURI(uri, options: options, reason: reason, completionHandler: completionHandler, resultHandler: resultHandler)
@@ -170,6 +181,19 @@ class AppleMusicLinkDispatcherCaptureHook: ClassHook<NSObject> {
         }
         return orig.navigateToInternalURI(uri, options: options, reason: reason, resultHandler: resultHandler)
     }
+}
+
+private func methodHasObjectArguments(_ cls: AnyClass, selector: Selector, count: Int) -> Bool {
+    guard let method = class_getInstanceMethod(cls, selector) else { return false }
+    // Objective-C argument indices: 0 = self, 1 = _cmd, 2..<(2 + count) = explicit arguments.
+    guard Int(method_getNumberOfArguments(method)) == count + 2 else { return false }
+    for idx in 0..<count {
+        guard let raw = method_copyArgumentType(method, UInt32(idx + 2)) else { return false }
+        let encoding = String(cString: raw)
+        free(raw)
+        guard encoding.hasPrefix("@") else { return false }
+    }
+    return true
 }
 
 func activateAppleMusicPlayer() {
@@ -194,12 +218,19 @@ func activateAppleMusicPlayer() {
         AppleMusicPlayerManagerGroup().activate()
         active.append("manager")
     }
-    if NSClassFromString(AppleMusicLinkDispatcherCaptureHook.targetName) != nil {
+    if let cls = NSClassFromString(AppleMusicLinkDispatcherCaptureHook.targetName),
+       class_getInstanceMethod(cls, NSSelectorFromString("setMainUILoaded:")) != nil,
+       class_getInstanceMethod(cls, NSSelectorFromString("navigateToURI:options:reason:completionHandler:resultHandler:")) != nil,
+       class_getInstanceMethod(cls, NSSelectorFromString("navigateToInternalURI:options:reason:resultHandler:")) != nil {
         AppleMusicPlayerLinkCaptureGroup().activate()
         active.append("link-dispatcher")
     }
     if let cls = NSClassFromString(EeveeImageLoaderCacheHook.targetName),
-       class_getInstanceMethod(cls, NSSelectorFromString("dispatchSuccessCallbackWithImage:forURL:startTime:context:")) != nil {
+       methodHasObjectArguments(
+           cls,
+           selector: NSSelectorFromString("dispatchSuccessCallbackWithImage:forURL:startTime:context:"),
+           count: 4
+       ) {
         EeveeImageLoaderCacheGroup().activate()
         active.append("artwork-cache")
     }
