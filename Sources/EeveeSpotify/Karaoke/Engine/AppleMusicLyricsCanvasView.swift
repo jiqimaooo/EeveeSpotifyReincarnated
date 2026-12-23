@@ -369,12 +369,19 @@ final class AppleMusicLyricsCanvasView: UIView, UIGestureRecognizerDelegate {
         let clampedFooter = max(0, footerTopInset)
         let changed = abs(clampedHeader - embeddedHeaderBottomInset) > 0.5
             || abs(clampedFooter - embeddedFooterTopInset) > 0.5
+        let oldAnchor = focusAnchorY()
         embeddedHeaderBottomInset = clampedHeader
         embeddedFooterTopInset = clampedFooter
         guard changed else { return }
-        if isStaticLyricsMode && !rows.isEmpty {
-            recomputeAllTargetPositions(snap: true, previousFocus: nil, disableCascadeDelay: true)
-            applySnappedRowFrames(currentMs: 0)
+        if !rows.isEmpty {
+            let newAnchor = focusAnchorY()
+            if abs(newAnchor - oldAnchor) > 0.5 {
+                if isUserScrolling && !isStaticLyricsMode {
+                    manualScrollOffset = min(maxScrollOffset(), max(minScrollOffset(), manualScrollOffset + (newAnchor - oldAnchor)))
+                }
+                recomputeAllTargetPositions(snap: true, previousFocus: nil, disableCascadeDelay: true)
+                applySnappedRowFrames(currentMs: isStaticLyricsMode ? 0 : KaraokePlaybackTracker.shared.currentPositionMs())
+            }
         }
         if isEmbeddedChromeMasked && edgeMaskLayer.animation(forKey: "eeveeEdgeMaskLocations") == nil {
             applyEdgeMaskLocations(animated: false)
@@ -399,7 +406,29 @@ final class AppleMusicLyricsCanvasView: UIView, UIGestureRecognizerDelegate {
 
         let applyNow = { [weak self] in
             guard let self else { return }
+            let oldAnchor = self.focusAnchorY()
+            let maskChanged = (self.isEmbeddedChromeMasked != masked)
             self.isEmbeddedChromeMasked = masked
+            let newAnchor = self.focusAnchorY()
+
+            if maskChanged && !self.rows.isEmpty && abs(newAnchor - oldAnchor) > 0.5 {
+                if self.isUserScrolling {
+                    // Keep the line under the user's eyes steady while manually scrolling.
+                    self.manualScrollOffset = min(
+                        self.maxScrollOffset(),
+                        max(self.minScrollOffset(), self.manualScrollOffset + (newAnchor - oldAnchor))
+                    )
+                } else {
+                    self.recomputeAllTargetPositions(
+                        snap: !animated,
+                        previousFocus: nil,
+                        disableCascadeDelay: true
+                    )
+                    if !animated {
+                        self.applySnappedRowFrames(currentMs: KaraokePlaybackTracker.shared.currentPositionMs())
+                    }
+                }
+            }
             self.applyEdgeMaskLocations(animated: animated, duration: duration)
         }
 
@@ -468,9 +497,9 @@ final class AppleMusicLyricsCanvasView: UIView, UIGestureRecognizerDelegate {
         let topFadeSpan: Double
         if topClearPx > 1 {
             let maxRoomToFocus = isStaticLyricsMode
-                ? 16.0
-                : max(14.0, Double(focusAnchorY() - topClearPx - 4.0))
-            topFadeSpan = min(0.06, Double(min(22.0, maxRoomToFocus)) / Double(h))
+                ? 15.0
+                : max(12.0, Double(focusAnchorY() - topClearPx - 3.0))
+            topFadeSpan = min(0.055, Double(min(18.0, maxRoomToFocus)) / Double(h))
         } else {
             topFadeSpan = 0.085
         }
@@ -699,14 +728,18 @@ final class AppleMusicLyricsCanvasView: UIView, UIGestureRecognizerDelegate {
 
     private func focusAnchorY() -> CGFloat {
         if isStaticLyricsMode {
-            // Keep static plain-text lyrics cleanly below the compact artwork header when embedded.
-            return max(24, embeddedHeaderBottomInset + 20)
+            // Keep static plain-text lyrics tight and clean right beneath the compact artwork header.
+            return embeddedHeaderBottomInset > 1 ? (embeddedHeaderBottomInset + 18) : 24
         }
-        // Matches Apple Music's vertical reading zone (~19% into the lyrics viewport) while ensuring
-        // the active line always sits cleanly below the compact artwork header on every screen size.
+        if isEmbeddedChromeMasked && embeddedHeaderBottomInset > 1 {
+            // While the compact artwork header is visible, start the active line right below it
+            // with crisp breathing room (~26pt below artwork bottom) instead of a large empty gap.
+            return embeddedHeaderBottomInset + 18
+        }
+        // Full-screen immersive reading zone (~17.5% into viewport, revealing the softly blurred
+        // previous line above once the compact artwork header fades away).
         let h = max(200, bounds.height)
-        let minSafeAnchor = max(132, embeddedHeaderBottomInset + 38)
-        return min(168, max(minSafeAnchor, h * 0.19))
+        return min(156, max(124, h * 0.175))
     }
 
     private func scrollOffsetForFocus(_ focusIndex: Int?) -> CGFloat {

@@ -912,8 +912,8 @@ final class AppleMusicPlayerContainerViewController: UIViewController {
         guard let embeddedLyricsVC else { return }
         let safeTop = view.safeAreaInsets.top
         let safeBottom = view.safeAreaInsets.bottom
-        // Compact header ends at safeTop + 28 + 4 + 52; add 20pt breathing clearance below artwork & shadow.
-        let topInset = safeTop + 28 + 4 + 52 + 20
+        // Compact header ends at safeTop + 28 + 4 + 52; keep a crisp 8pt clearance below artwork.
+        let topInset = safeTop + 28 + 4 + 52 + 8
         // Bottom toolbar occupies max(12, safeBottom + 4) + 54; add 14pt breathing clearance above toolbar.
         let bottomInset = max(12, safeBottom + 4) + 54 + 14
         embeddedLyricsVC.hostSafeTop = safeTop
