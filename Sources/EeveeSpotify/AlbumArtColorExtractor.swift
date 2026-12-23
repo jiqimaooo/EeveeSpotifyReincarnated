@@ -124,9 +124,17 @@ struct AlbumArtColorExtractor {
 /// fall back to the UIView walk if it's unavailable.
 struct AlbumArtLocator {
     static func currentAlbumArt() -> UIImage? {
-        if let artwork = artworkFromNowPlayingInfo() {
+        let expectedTitle = KaraokePlaybackTracker.shared.snapshot().trackTitle
+        return currentAlbumArt(matchingTitle: expectedTitle, allowUnverifiedFallback: true)
+    }
+
+    /// Returns verified artwork from `MPNowPlayingInfoCenter` only when its reported track title
+    /// matches `expectedTitle`, preventing stale artwork from the previous track after rapid skips.
+    static func currentAlbumArt(matchingTitle expectedTitle: String?, allowUnverifiedFallback: Bool) -> UIImage? {
+        if let artwork = artworkFromNowPlayingInfo(matchingTitle: expectedTitle) {
             return artwork
         }
+        guard allowUnverifiedFallback else { return nil }
         if let barArtwork = artworkFromMiniPlayerBar() {
             return barArtwork
         }
@@ -166,14 +174,24 @@ struct AlbumArtLocator {
 
     /// Must be read on the main thread, matching the existing
     /// MPNowPlayingInfoCenter read pattern in CustomLyrics.x.swift.
-    private static func artworkFromNowPlayingInfo() -> UIImage? {
+    private static func artworkFromNowPlayingInfo(matchingTitle expectedTitle: String?) -> UIImage? {
         var artwork: MPMediaItemArtwork?
+        var reportedTitle: String?
+        let readInfo = {
+            let info = MPNowPlayingInfoCenter.default().nowPlayingInfo
+            reportedTitle = info?[MPMediaItemPropertyTitle] as? String
+            artwork = info?[MPMediaItemPropertyArtwork] as? MPMediaItemArtwork
+        }
         if Thread.isMainThread {
-            artwork = MPNowPlayingInfoCenter.default().nowPlayingInfo?[MPMediaItemPropertyArtwork] as? MPMediaItemArtwork
+            readInfo()
         } else {
-            DispatchQueue.main.sync {
-                artwork = MPNowPlayingInfoCenter.default().nowPlayingInfo?[MPMediaItemPropertyArtwork] as? MPMediaItemArtwork
-            }
+            DispatchQueue.main.sync(execute: readInfo)
+        }
+        guard AppleMusicPlayerPolicy.doesNowPlayingMetadataMatch(
+            nowPlayingTitle: reportedTitle,
+            expectedTitle: expectedTitle
+        ) else {
+            return nil
         }
         guard let artwork = artwork else { return nil }
 

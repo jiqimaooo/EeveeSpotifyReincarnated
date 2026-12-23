@@ -105,6 +105,16 @@ enum AppleMusicPlayerPolicy {
         return cleaned.isEmpty ? nil : "trk_\(cleaned)"
     }
 
+    /// Prevents stale `MPNowPlayingInfoCenter` artwork from a previous track from being bound
+    /// to a newly skipped track during rapid next/previous switching.
+    static func doesNowPlayingMetadataMatch(nowPlayingTitle: String?, expectedTitle: String?) -> Bool {
+        let expected = expectedTitle?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard !expected.isEmpty else { return true }
+        let reported = nowPlayingTitle?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard !reported.isEmpty else { return false }
+        return reported.caseInsensitiveCompare(expected) == .orderedSame
+    }
+
     private static func sanitizeKeySegment(_ input: String) -> String {
         String(input.unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) || $0 == "_" || $0 == "-" }.prefix(64))
     }

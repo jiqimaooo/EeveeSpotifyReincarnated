@@ -35,7 +35,12 @@ final class EeveeArtworkCache {
         guard let base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first else {
             return nil
         }
-        let dir = base.appendingPathComponent("EeveeArtworkCache", isDirectory: true)
+        // Versioned directory automatically discards any stale v1 artwork cached before title-match verification.
+        let legacyDir = base.appendingPathComponent("EeveeArtworkCache", isDirectory: true)
+        if FileManager.default.fileExists(atPath: legacyDir.path) {
+            try? FileManager.default.removeItem(at: legacyDir)
+        }
+        let dir = base.appendingPathComponent("EeveeArtworkCache_v2", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir
     }()
@@ -202,14 +207,15 @@ final class EeveeArtworkCache {
     }
 
     private func lookupKeys(urlString: String?, trackId: String?) -> [String] {
-        var out: [String] = []
+        // When an authoritative image URL is known, key strictly by its canonical image ID so
+        // rapid skips can never cross-contaminate one track's artwork onto another track.
         if let urlKey = AppleMusicPlayerPolicy.canonicalArtworkKey(from: urlString) {
-            out.append(urlKey)
+            return [urlKey]
         }
-        if let trkKey = AppleMusicPlayerPolicy.trackArtworkKey(trackId: trackId), !out.contains(trkKey) {
-            out.append(trkKey)
+        if let trkKey = AppleMusicPlayerPolicy.trackArtworkKey(trackId: trackId) {
+            return [trkKey]
         }
-        return out
+        return []
     }
 
     private func resolveDownloadURL(from raw: String?) -> URL? {

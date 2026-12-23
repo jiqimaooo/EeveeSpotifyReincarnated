@@ -466,5 +466,9 @@ let keyFromUri = AppleMusicPlayerPolicy.canonicalArtworkKey(from: "spotify:image
 let keyFromHttps = AppleMusicPlayerPolicy.canonicalArtworkKey(from: "https://i.scdn.co/image/ab67616d0000b273a1b2c3d4e5f60718293a4b5c")
 precondition(keyFromUri != nil && keyFromUri == keyFromHttps, "spotify:image and i.scdn.co must share identical disk cache key")
 precondition(AppleMusicPlayerPolicy.trackArtworkKey(trackId: "4cOdK2wGLETKBW3PvgPWqT") == "trk_4cOdK2wGLETKBW3PvgPWqT")
+precondition(AppleMusicPlayerPolicy.doesNowPlayingMetadataMatch(nowPlayingTitle: "Song B", expectedTitle: "Song B") == true)
+precondition(AppleMusicPlayerPolicy.doesNowPlayingMetadataMatch(nowPlayingTitle: "Song A", expectedTitle: "Song B") == false, "stale previous-track NowPlaying title must be rejected")
+precondition(AppleMusicPlayerPolicy.doesNowPlayingMetadataMatch(nowPlayingTitle: nil, expectedTitle: "Song B") == false)
+precondition(AppleMusicPlayerPolicy.doesNowPlayingMetadataMatch(nowPlayingTitle: "  song b ", expectedTitle: "Song B") == true)
 
 print("KaraokeEngine: timeline, duet overlap, spring cascade, blur depth, static lyrics, audio latency policy, native word wave physics, clock stabilizer, native Spotify fallback, bilingual translation engine, Apple Music player policy, and options compatibility passed")
