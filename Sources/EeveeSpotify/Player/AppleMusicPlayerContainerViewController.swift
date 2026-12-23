@@ -4,12 +4,13 @@ import EeveeSpotifyC
 import SwiftUI
 import UIKit
 
-/// Unified full-screen Apple Music-style player container holding a single persistent
+/// Unified full-screen Apple Music-style player container holding a single opaque
 /// `AppleMusicFluidBackgroundView` and driving zero-flash spring hero transitions between
 /// `.nowPlaying` and full-screen bilingual `.lyrics`.
 @available(iOS 15.0, *)
 final class AppleMusicPlayerContainerViewController: UIViewController {
-    // MARK: - Shared Backdrop & Dismiss Chrome
+    // MARK: - Opaque Card Shell & Shared Fluid Backdrop
+    private let cardShellView = UIView()
     private let backgroundView = AppleMusicFluidBackgroundView()
     private let albumArtProvider = AppleMusicAlbumArtProvider()
     private let topDismissArea = UIView()
@@ -18,31 +19,35 @@ final class AppleMusicPlayerContainerViewController: UIViewController {
     // MARK: - Shared Hero Elements (morph continuously between .nowPlaying and .lyrics)
     private let artworkShadowContainer = UIView()
     private let artworkImageView = UIImageView()
+    private let artworkHairlineBorder = CALayer()
+    private let titleFadeContainer = UIView()
+    private let titleFadeMask = CAGradientLayer()
     private let titleLabel = UILabel()
     private let explicitBadge = UILabel()
     private let artistButton = UIButton(type: .system)
-    private let likeButton = AppleMusicGlassIconButton(alwaysShowGlass: true)
-    private let moreButton = AppleMusicGlassIconButton(alwaysShowGlass: true)
+    private let likeButton = AppleMusicIconPillButton(shape: .circle, restingFillColor: UIColor.white.withAlphaComponent(0.14))
+    private let moreButton = AppleMusicIconPillButton(shape: .circle, restingFillColor: UIColor.white.withAlphaComponent(0.14))
 
     // MARK: - Now Playing Controls Layer
     private let controlsLayer = UIView()
     private let scrubber = AppleMusicFluidSlider()
     private let elapsedLabel = UILabel()
+    private let statusPillContainer = UIView()
     private let statusPillLabel = UILabel()
     private let remainingLabel = UILabel()
-    private let shuffleButton = AppleMusicGlassIconButton(alwaysShowGlass: false)
-    private let prevButton = AppleMusicTransportButton(haloDiameter: 54)
-    private let playPauseButton = AppleMusicTransportButton(haloDiameter: 68)
-    private let nextButton = AppleMusicTransportButton(haloDiameter: 54)
-    private let repeatButton = AppleMusicGlassIconButton(alwaysShowGlass: false)
+    private let shuffleButton = AppleMusicIconPillButton(shape: .roundedSquare(9), restingFillColor: .clear)
+    private let prevButton = AppleMusicTransportButton(haloDiameter: 58)
+    private let playPauseButton = AppleMusicTransportButton(haloDiameter: 74)
+    private let nextButton = AppleMusicTransportButton(haloDiameter: 58)
+    private let repeatButton = AppleMusicIconPillButton(shape: .roundedSquare(9), restingFillColor: .clear)
     private let volumeBar = AppleMusicVolumeBarView()
 
     // MARK: - Persistent Bottom Toolbar (Lyrics / Audio Output / Queue)
     private let bottomToolbar = UIView()
-    private let lyricsToggleButton = AppleMusicGlassIconButton(alwaysShowGlass: false)
-    private let outputButton = AppleMusicGlassIconButton(alwaysShowGlass: false)
+    private let lyricsToggleButton = AppleMusicIconPillButton(shape: .roundedSquare(10), restingFillColor: .clear)
+    private let outputButton = AppleMusicIconPillButton(shape: .circle, restingFillColor: .clear)
     private let outputNameLabel = UILabel()
-    private let queueButton = AppleMusicGlassIconButton(alwaysShowGlass: false)
+    private let queueButton = AppleMusicIconPillButton(shape: .circle, restingFillColor: .clear)
     private let hiddenRoutePicker = AVRoutePickerView(frame: CGRect(x: -1000, y: -1000, width: 32, height: 32))
 
     // MARK: - Embedded Lyrics Stage
@@ -66,7 +71,6 @@ final class AppleMusicPlayerContainerViewController: UIViewController {
     private let tapFeedback = UIImpactFeedbackGenerator(style: .light)
 
     private var dominantColors: [UIColor] = []
-    private var lastRenderedTrackId: String?
 
     init(initialMode: AppleMusicPlayerMode = .nowPlaying) {
         self.mode = initialMode
@@ -74,6 +78,7 @@ final class AppleMusicPlayerContainerViewController: UIViewController {
         overrideUserInterfaceStyle = .dark
         modalPresentationStyle = .overFullScreen
         modalTransitionStyle = .coverVertical
+        modalPresentationCapturesStatusBarAppearance = true
     }
 
     required init?(coder: NSCoder) {
@@ -94,14 +99,16 @@ final class AppleMusicPlayerContainerViewController: UIViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
+        // Explicitly shield the entire dark player tree from Spotify's Adaptive Light Theme engine.
+        EeveeMarkGlassOwnView(view)
         view.backgroundColor = .clear
         setupHierarchy()
         setupActions()
         setupGestures()
         installObservers()
 
-        let karaokeOptions = UserDefaults.karaokeOptions
-        backgroundView.setBackgroundStyle(karaokeOptions.backgroundStyle)
+        // Always render an opaque, rich fluid artwork backdrop in the full-screen player (never see-through glass).
+        backgroundView.setBackgroundStyle(.fluidArtwork)
         backgroundView.setDimAmount(mode == .lyrics ? 0.14 : 0.0)
 
         var seededInitialArt = false
@@ -123,7 +130,7 @@ final class AppleMusicPlayerContainerViewController: UIViewController {
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
-        backgroundView.setBackgroundStyle(UserDefaults.karaokeOptions.backgroundStyle)
+        backgroundView.setBackgroundStyle(.fluidArtwork)
         backgroundView.setActive(true)
         view.layoutIfNeeded()
         syncFromSnapshot(animated: false)
@@ -156,7 +163,7 @@ final class AppleMusicPlayerContainerViewController: UIViewController {
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
-        guard !isDismissing, !isAnimatingMode, view.transform == .identity else { return }
+        guard !isDismissing, !isAnimatingMode, cardShellView.transform == .identity else { return }
         layoutAllElements(for: mode)
     }
 
@@ -192,7 +199,7 @@ final class AppleMusicPlayerContainerViewController: UIViewController {
         if targetMode == .lyrics {
             lyricsContainerView.isHidden = false
             lyricsContainerView.alpha = 0
-            lyricsContainerView.transform = CGAffineTransform(translationX: 0, y: 26)
+            lyricsContainerView.transform = CGAffineTransform(translationX: 0, y: 24)
         } else {
             controlsLayer.isHidden = false
         }
@@ -202,7 +209,7 @@ final class AppleMusicPlayerContainerViewController: UIViewController {
             self.applyModeVisuals(for: targetMode)
             self.lyricsContainerView.transform = targetMode == .lyrics
                 ? .identity
-                : CGAffineTransform(translationX: 0, y: 22)
+                : CGAffineTransform(translationX: 0, y: 20)
         }
         animator.addCompletion { [weak self] _ in
             guard let self else { return }
@@ -214,32 +221,36 @@ final class AppleMusicPlayerContainerViewController: UIViewController {
             } else {
                 self.controlsLayer.isHidden = true
             }
-            self.setNeedsLayoutWithoutJitter()
+            self.layoutAllElements(for: self.mode)
         }
         animator.startAnimation()
-    }
-
-    private func setNeedsLayoutWithoutJitter() {
-        layoutAllElements(for: mode)
     }
 
     // MARK: - View Hierarchy
 
     private func setupHierarchy() {
-        view.addSubview(backgroundView)
+        // Opaque dark shell guarantees Spotify's underlying light/dark views never bleed through.
+        cardShellView.backgroundColor = UIColor(red: 0.08, green: 0.08, blue: 0.11, alpha: 1.0)
+        cardShellView.clipsToBounds = true
+        cardShellView.layer.cornerCurve = .continuous
+        cardShellView.overrideUserInterfaceStyle = .dark
+        EeveeMarkGlassOwnView(cardShellView)
+        view.addSubview(cardShellView)
+
+        cardShellView.addSubview(backgroundView)
 
         lyricsContainerView.backgroundColor = .clear
         lyricsContainerView.isHidden = (mode != .lyrics)
-        view.addSubview(lyricsContainerView)
+        cardShellView.addSubview(lyricsContainerView)
 
         controlsLayer.backgroundColor = .clear
         controlsLayer.isHidden = (mode != .nowPlaying)
-        view.addSubview(controlsLayer)
+        cardShellView.addSubview(controlsLayer)
 
         topDismissArea.backgroundColor = .clear
-        view.addSubview(topDismissArea)
+        cardShellView.addSubview(topDismissArea)
 
-        grabberView.backgroundColor = UIColor.white.withAlphaComponent(0.32)
+        grabberView.backgroundColor = UIColor.white.withAlphaComponent(0.36)
         grabberView.layer.cornerRadius = 2.5
         grabberView.isUserInteractionEnabled = false
         topDismissArea.addSubview(grabberView)
@@ -248,125 +259,146 @@ final class AppleMusicPlayerContainerViewController: UIViewController {
         artworkShadowContainer.backgroundColor = .clear
         artworkShadowContainer.layer.shadowColor = UIColor.black.cgColor
         artworkShadowContainer.layer.shadowOpacity = 0.52
-        artworkShadowContainer.layer.shadowRadius = 28
-        artworkShadowContainer.layer.shadowOffset = CGSize(width: 0, height: 18)
-        view.addSubview(artworkShadowContainer)
+        artworkShadowContainer.layer.shadowRadius = 32
+        artworkShadowContainer.layer.shadowOffset = CGSize(width: 0, height: 20)
+        cardShellView.addSubview(artworkShadowContainer)
 
         artworkImageView.contentMode = .scaleAspectFill
         artworkImageView.clipsToBounds = true
-        artworkImageView.backgroundColor = UIColor.white.withAlphaComponent(0.08)
+        artworkImageView.backgroundColor = UIColor(white: 0.14, alpha: 1.0)
         artworkImageView.layer.cornerCurve = .continuous
-        artworkImageView.layer.cornerRadius = 14
+        artworkImageView.layer.cornerRadius = 12
         artworkImageView.isUserInteractionEnabled = true
         artworkShadowContainer.addSubview(artworkImageView)
 
-        // Shared Hero Metadata
+        artworkHairlineBorder.borderColor = UIColor.white.withAlphaComponent(0.14).cgColor
+        artworkHairlineBorder.borderWidth = 0.5
+        artworkHairlineBorder.cornerCurve = .continuous
+        artworkHairlineBorder.cornerRadius = 12
+        artworkImageView.layer.addSublayer(artworkHairlineBorder)
+
+        // Shared Hero Metadata with crisp pure white typography and subtle trailing fade mask
+        titleFadeContainer.backgroundColor = .clear
+        titleFadeContainer.clipsToBounds = true
+        cardShellView.addSubview(titleFadeContainer)
+
+        titleFadeMask.startPoint = CGPoint(x: 0, y: 0.5)
+        titleFadeMask.endPoint = CGPoint(x: 1, y: 0.5)
+        titleFadeMask.colors = [UIColor.white.cgColor, UIColor.white.cgColor, UIColor.clear.cgColor]
+        titleFadeMask.locations = [0.0, 0.90, 1.0]
+
         titleLabel.textColor = .white
         titleLabel.numberOfLines = 1
-        titleLabel.lineBreakMode = .byTruncatingTail
-        view.addSubview(titleLabel)
+        titleLabel.lineBreakMode = .byClipping
+        titleFadeContainer.addSubview(titleLabel)
 
         explicitBadge.text = "E"
-        explicitBadge.font = .systemFont(ofSize: 10, weight: .bold)
+        explicitBadge.font = .systemFont(ofSize: 9.5, weight: .bold)
         explicitBadge.textColor = UIColor(white: 0.08, alpha: 0.92)
-        explicitBadge.backgroundColor = UIColor.white.withAlphaComponent(0.60)
+        explicitBadge.backgroundColor = UIColor.white.withAlphaComponent(0.62)
         explicitBadge.textAlignment = .center
         explicitBadge.layer.cornerRadius = 3
         explicitBadge.clipsToBounds = true
         explicitBadge.isHidden = true
-        view.addSubview(explicitBadge)
+        cardShellView.addSubview(explicitBadge)
 
         artistButton.contentHorizontalAlignment = .leading
-        artistButton.setTitleColor(UIColor.white.withAlphaComponent(0.68), for: .normal)
-        artistButton.setTitleColor(UIColor.white.withAlphaComponent(0.95), for: .highlighted)
+        artistButton.setTitleColor(UIColor.white.withAlphaComponent(0.72), for: .normal)
+        artistButton.setTitleColor(UIColor.white.withAlphaComponent(0.98), for: .highlighted)
         artistButton.titleLabel?.lineBreakMode = .byTruncatingTail
-        view.addSubview(artistButton)
+        cardShellView.addSubview(artistButton)
 
-        likeButton.setSymbol("heart", pointSize: 14.5, weight: .semibold)
-        likeButton.activeTintColor = UIColor(red: 1.0, green: 0.22, blue: 0.37, alpha: 1.0)
-        likeButton.inactiveTintColor = UIColor.white.withAlphaComponent(0.88)
-        likeButton.activeBackgroundColor = UIColor(red: 1.0, green: 0.22, blue: 0.37, alpha: 0.22)
-        view.addSubview(likeButton)
+        likeButton.setSymbol("heart", pointSize: 13.5, weight: .semibold)
+        likeButton.inactiveTintColor = UIColor.white.withAlphaComponent(0.92)
+        likeButton.activeTintColor = UIColor(red: 1.0, green: 0.24, blue: 0.38, alpha: 1.0)
+        likeButton.activeFillColor = UIColor.white.withAlphaComponent(0.18)
+        cardShellView.addSubview(likeButton)
 
-        moreButton.setSymbol("ellipsis", pointSize: 14.5, weight: .bold)
-        moreButton.inactiveTintColor = UIColor.white.withAlphaComponent(0.90)
+        moreButton.setSymbol("ellipsis", pointSize: 13.5, weight: .bold)
+        moreButton.inactiveTintColor = UIColor.white.withAlphaComponent(0.94)
         moreButton.button.showsMenuAsPrimaryAction = true
-        view.addSubview(moreButton)
+        cardShellView.addSubview(moreButton)
 
         // Scrubber + Time Row
         controlsLayer.addSubview(scrubber)
 
         let timeFont = UIFont.monospacedDigitSystemFont(ofSize: 12, weight: .semibold)
         elapsedLabel.font = timeFont
-        elapsedLabel.textColor = UIColor.white.withAlphaComponent(0.56)
+        elapsedLabel.textColor = UIColor.white.withAlphaComponent(0.54)
         elapsedLabel.textAlignment = .left
         elapsedLabel.text = "0:00"
         controlsLayer.addSubview(elapsedLabel)
 
-        statusPillLabel.font = .systemFont(ofSize: 11, weight: .semibold)
-        statusPillLabel.textColor = UIColor.white.withAlphaComponent(0.58)
+        statusPillContainer.backgroundColor = UIColor.white.withAlphaComponent(0.14)
+        statusPillContainer.layer.cornerCurve = .continuous
+        statusPillContainer.layer.cornerRadius = 8.5
+        statusPillContainer.isHidden = true
+        controlsLayer.addSubview(statusPillContainer)
+
+        statusPillLabel.font = .systemFont(ofSize: 10.5, weight: .bold)
+        statusPillLabel.textColor = UIColor.white.withAlphaComponent(0.84)
         statusPillLabel.textAlignment = .center
         statusPillLabel.lineBreakMode = .byTruncatingTail
-        controlsLayer.addSubview(statusPillLabel)
+        statusPillContainer.addSubview(statusPillLabel)
 
         remainingLabel.font = timeFont
-        remainingLabel.textColor = UIColor.white.withAlphaComponent(0.56)
+        remainingLabel.textColor = UIColor.white.withAlphaComponent(0.54)
         remainingLabel.textAlignment = .right
         remainingLabel.text = "-0:00"
         controlsLayer.addSubview(remainingLabel)
 
         // Transport Controls Row
-        shuffleButton.setSymbol("shuffle", pointSize: 16, weight: .semibold)
+        shuffleButton.setSymbol("shuffle", pointSize: 16.5, weight: .semibold)
+        shuffleButton.inactiveTintColor = UIColor.white.withAlphaComponent(0.54)
         shuffleButton.activeTintColor = .white
-        shuffleButton.inactiveTintColor = UIColor.white.withAlphaComponent(0.52)
-        shuffleButton.activeBackgroundColor = UIColor.white.withAlphaComponent(0.24)
+        shuffleButton.activeFillColor = UIColor.white.withAlphaComponent(0.22)
         controlsLayer.addSubview(shuffleButton)
 
-        prevButton.setSymbol("backward.fill", pointSize: 28, weight: .bold)
+        prevButton.setSymbol("backward.fill", pointSize: 31, weight: .bold)
         controlsLayer.addSubview(prevButton)
 
-        playPauseButton.setSymbol("play.fill", pointSize: 40, weight: .bold)
+        playPauseButton.setSymbol("play.fill", pointSize: 44, weight: .bold)
         controlsLayer.addSubview(playPauseButton)
 
-        nextButton.setSymbol("forward.fill", pointSize: 28, weight: .bold)
+        nextButton.setSymbol("forward.fill", pointSize: 31, weight: .bold)
         controlsLayer.addSubview(nextButton)
 
-        repeatButton.setSymbol("repeat", pointSize: 16, weight: .semibold)
+        repeatButton.setSymbol("repeat", pointSize: 16.5, weight: .semibold)
+        repeatButton.inactiveTintColor = UIColor.white.withAlphaComponent(0.54)
         repeatButton.activeTintColor = .white
-        repeatButton.inactiveTintColor = UIColor.white.withAlphaComponent(0.52)
-        repeatButton.activeBackgroundColor = UIColor.white.withAlphaComponent(0.24)
+        repeatButton.activeFillColor = UIColor.white.withAlphaComponent(0.22)
         controlsLayer.addSubview(repeatButton)
 
         // Volume Bar
         controlsLayer.addSubview(volumeBar)
 
-        // Bottom Persistent Toolbar
+        // Bottom Persistent Toolbar (clean pure white glyphs; high-contrast Apple Music active tile on Lyrics)
         bottomToolbar.backgroundColor = .clear
-        view.addSubview(bottomToolbar)
+        cardShellView.addSubview(bottomToolbar)
 
-        lyricsToggleButton.setSymbol("quote.bubble", pointSize: 19, weight: .semibold)
-        lyricsToggleButton.activeTintColor = .white
-        lyricsToggleButton.inactiveTintColor = UIColor.white.withAlphaComponent(0.68)
-        lyricsToggleButton.activeBackgroundColor = UIColor.white.withAlphaComponent(0.24)
+        lyricsToggleButton.setSymbol("quote.bubble", pointSize: 19.5, weight: .semibold)
+        lyricsToggleButton.inactiveTintColor = UIColor.white.withAlphaComponent(0.66)
+        lyricsToggleButton.activeTintColor = UIColor(white: 0.12, alpha: 1.0)
+        lyricsToggleButton.activeFillColor = UIColor.white.withAlphaComponent(0.86)
         bottomToolbar.addSubview(lyricsToggleButton)
 
-        outputButton.setSymbol("airplayaudio", pointSize: 19, weight: .semibold)
-        outputButton.inactiveTintColor = UIColor.white.withAlphaComponent(0.68)
+        outputButton.setSymbol("airplayaudio", pointSize: 19.5, weight: .semibold)
+        outputButton.inactiveTintColor = UIColor.white.withAlphaComponent(0.66)
         bottomToolbar.addSubview(outputButton)
 
         outputNameLabel.font = .systemFont(ofSize: 10.5, weight: .semibold)
-        outputNameLabel.textColor = UIColor.white.withAlphaComponent(0.56)
+        outputNameLabel.textColor = UIColor.white.withAlphaComponent(0.62)
         outputNameLabel.textAlignment = .center
         outputNameLabel.lineBreakMode = .byTruncatingTail
         bottomToolbar.addSubview(outputNameLabel)
 
-        queueButton.setSymbol("list.bullet", pointSize: 19, weight: .semibold)
-        queueButton.inactiveTintColor = UIColor.white.withAlphaComponent(0.68)
+        queueButton.setSymbol("list.bullet", pointSize: 19.5, weight: .semibold)
+        queueButton.inactiveTintColor = UIColor.white.withAlphaComponent(0.66)
         bottomToolbar.addSubview(queueButton)
 
         hiddenRoutePicker.alpha = 0.01
         hiddenRoutePicker.prioritizesVideoDevices = false
-        view.addSubview(hiddenRoutePicker)
+        cardShellView.addSubview(hiddenRoutePicker)
     }
 
     // MARK: - Layout Calculation
@@ -375,20 +407,21 @@ final class AppleMusicPlayerContainerViewController: UIViewController {
         let bounds = view.bounds
         let safeTop = view.safeAreaInsets.top
         let safeBottom = view.safeAreaInsets.bottom
-        let horizontalPad: CGFloat = min(32, max(24, bounds.width * 0.07))
+        let horizontalPad: CGFloat = min(32, max(26, bounds.width * 0.072))
         let contentW = max(200, bounds.width - horizontalPad * 2)
 
-        backgroundView.frame = bounds
-        controlsLayer.frame = bounds
-        lyricsContainerView.frame = bounds
+        cardShellView.frame = bounds
+        backgroundView.frame = cardShellView.bounds
+        controlsLayer.frame = cardShellView.bounds
+        lyricsContainerView.frame = cardShellView.bounds
 
         // Top Grabber
-        let grabberAreaH: CGFloat = 30
+        let grabberAreaH: CGFloat = 28
         topDismissArea.frame = CGRect(x: 0, y: safeTop, width: bounds.width, height: grabberAreaH + 14)
-        grabberView.frame = CGRect(x: (bounds.width - 38) * 0.5, y: 8, width: 38, height: 5)
+        grabberView.frame = CGRect(x: (bounds.width - 38) * 0.5, y: 7, width: 38, height: 5)
 
         // Persistent Bottom Toolbar
-        let toolbarH: CGFloat = 56
+        let toolbarH: CGFloat = 54
         let toolbarBottomPad = max(12, safeBottom + 4)
         bottomToolbar.frame = CGRect(
             x: horizontalPad,
@@ -396,14 +429,15 @@ final class AppleMusicPlayerContainerViewController: UIViewController {
             width: contentW,
             height: toolbarH
         )
-        let toolBtnSize: CGFloat = 44
+        let toolW: CGFloat = 40
+        let toolH: CGFloat = 36
         let thirdW = contentW / 3.0
-        lyricsToggleButton.frame = CGRect(x: thirdW * 0.5 - toolBtnSize * 0.5, y: 0, width: toolBtnSize, height: toolBtnSize)
-        outputButton.frame = CGRect(x: thirdW * 1.5 - toolBtnSize * 0.5, y: 0, width: toolBtnSize, height: toolBtnSize)
-        outputNameLabel.frame = CGRect(x: thirdW * 0.85, y: toolBtnSize - 2, width: thirdW * 1.3, height: 15)
-        queueButton.frame = CGRect(x: thirdW * 2.5 - toolBtnSize * 0.5, y: 0, width: toolBtnSize, height: toolBtnSize)
+        lyricsToggleButton.frame = CGRect(x: thirdW * 0.5 - toolW * 0.5, y: 2, width: toolW, height: toolH)
+        outputButton.frame = CGRect(x: thirdW * 1.5 - toolW * 0.5, y: 2, width: toolW, height: toolH)
+        outputNameLabel.frame = CGRect(x: thirdW * 0.78, y: toolH + 2, width: thirdW * 1.44, height: 15)
+        queueButton.frame = CGRect(x: thirdW * 2.5 - toolW * 0.5, y: 2, width: toolW, height: toolH)
 
-        let actionBtnSize: CGFloat = 32
+        let actionBtnSize: CGFloat = 30
         let actionGap: CGFloat = 10
 
         if targetMode == .nowPlaying {
@@ -411,15 +445,15 @@ final class AppleMusicPlayerContainerViewController: UIViewController {
                 containerWidth: Double(bounds.width),
                 containerHeight: Double(bounds.height)
             ))
-            let controlsBlockH: CGFloat = 248
+            let controlsBlockH: CGFloat = 236
             let metadataBlockH: CGFloat = 56
-            let topLimit = safeTop + grabberAreaH + 6
+            let topLimit = safeTop + grabberAreaH + 8
             let bottomLimit = bottomToolbar.frame.minY - 12
             let availableH = max(side + metadataBlockH + controlsBlockH, bottomLimit - topLimit)
             let extraSpace = max(0, availableH - (side + metadataBlockH + controlsBlockH))
-            let artTopGap = min(30, extraSpace * 0.30)
-            let artToMetaGap = min(32, max(16, extraSpace * 0.32))
-            let metaToControlsGap = min(28, max(14, extraSpace * 0.24))
+            let artTopGap = min(28, extraSpace * 0.28)
+            let artToMetaGap = min(36, max(18, extraSpace * 0.36))
+            let metaToControlsGap = min(24, max(12, extraSpace * 0.22))
 
             let artFrame = CGRect(
                 x: (bounds.width - side) * 0.5,
@@ -430,48 +464,47 @@ final class AppleMusicPlayerContainerViewController: UIViewController {
             artworkShadowContainer.transform = .identity
             artworkShadowContainer.frame = artFrame
             artworkImageView.frame = artworkShadowContainer.bounds
-            artworkImageView.layer.cornerRadius = 14
+            artworkImageView.layer.cornerRadius = 12
+            artworkHairlineBorder.frame = artworkImageView.bounds
+            artworkHairlineBorder.cornerRadius = 12
             applyArtworkScale(playing: isPlayingVisual, forMode: .nowPlaying)
 
             let metaY = artFrame.maxY + artToMetaGap
-            moreButton.frame = CGRect(x: bounds.width - horizontalPad - actionBtnSize, y: metaY + 10, width: actionBtnSize, height: actionBtnSize)
-            likeButton.frame = CGRect(x: moreButton.frame.minX - actionGap - actionBtnSize, y: metaY + 10, width: actionBtnSize, height: actionBtnSize)
+            moreButton.frame = CGRect(x: bounds.width - horizontalPad - actionBtnSize, y: metaY + 12, width: actionBtnSize, height: actionBtnSize)
+            likeButton.frame = CGRect(x: moreButton.frame.minX - actionGap - actionBtnSize, y: metaY + 12, width: actionBtnSize, height: actionBtnSize)
 
             let textMaxW = max(100, likeButton.frame.minX - horizontalPad - 12)
-            titleLabel.font = .systemFont(ofSize: 21, weight: .bold)
-            artistButton.titleLabel?.font = .systemFont(ofSize: 18, weight: .regular)
+            titleLabel.font = .systemFont(ofSize: 22, weight: .bold)
+            artistButton.titleLabel?.font = .systemFont(ofSize: 19, weight: .regular)
 
-            layoutTitleAndExplicitBadge(originX: horizontalPad, originY: metaY, maxWidth: textMaxW, rowHeight: 27)
-            artistButton.frame = CGRect(x: horizontalPad, y: metaY + 28, width: textMaxW, height: 24)
+            layoutTitleAndExplicitBadge(originX: horizontalPad, originY: metaY, maxWidth: textMaxW, rowHeight: 28)
+            artistButton.frame = CGRect(x: horizontalPad, y: metaY + 29, width: textMaxW, height: 24)
 
-            // Controls Block (Scrubber + Transport + Volume)
+            // Scrubber & Time Labels
             var y = metaY + metadataBlockH + metaToControlsGap
             scrubber.frame = CGRect(x: horizontalPad, y: y, width: contentW, height: 28)
             y += 28
-            let timeW: CGFloat = 52
-            elapsedLabel.frame = CGRect(x: horizontalPad, y: y, width: timeW, height: 16)
-            remainingLabel.frame = CGRect(x: bounds.width - horizontalPad - timeW, y: y, width: timeW, height: 16)
-            statusPillLabel.frame = CGRect(
-                x: elapsedLabel.frame.maxX + 6,
-                y: y,
-                width: max(40, remainingLabel.frame.minX - elapsedLabel.frame.maxX - 12),
-                height: 16
-            )
+            let timeOffsetY: CGFloat = isScrubbing ? 3.5 : 0
+            let timeW: CGFloat = 54
+            elapsedLabel.frame = CGRect(x: horizontalPad, y: y + timeOffsetY, width: timeW, height: 17)
+            remainingLabel.frame = CGRect(x: bounds.width - horizontalPad - timeW, y: y + timeOffsetY, width: timeW, height: 17)
+            layoutStatusPill(centerX: bounds.midX, y: y + timeOffsetY, maxWidth: max(60, contentW - timeW * 2 - 16))
 
             // Transport Row centered between scrubber and volume bar
             let volumeH: CGFloat = 34
-            let volumeY = bottomToolbar.frame.minY - volumeH - 14
+            let volumeY = bottomToolbar.frame.minY - volumeH - 16
             let transportCenterY = (elapsedLabel.frame.maxY + volumeY) * 0.5
-            let playW: CGFloat = 68
-            let skipW: CGFloat = 56
-            let sideBtnSize: CGFloat = 38
-            let skipOffset = min(92, contentW * 0.27)
+            let playW: CGFloat = 74
+            let skipW: CGFloat = 58
+            let sideBtnW: CGFloat = 36
+            let sideBtnH: CGFloat = 32
+            let skipOffset = min(96, contentW * 0.28)
 
             playPauseButton.frame = CGRect(x: bounds.midX - playW * 0.5, y: transportCenterY - playW * 0.5, width: playW, height: playW)
             prevButton.frame = CGRect(x: bounds.midX - skipOffset - skipW * 0.5, y: transportCenterY - skipW * 0.5, width: skipW, height: skipW)
             nextButton.frame = CGRect(x: bounds.midX + skipOffset - skipW * 0.5, y: transportCenterY - skipW * 0.5, width: skipW, height: skipW)
-            shuffleButton.frame = CGRect(x: horizontalPad, y: transportCenterY - sideBtnSize * 0.5, width: sideBtnSize, height: sideBtnSize)
-            repeatButton.frame = CGRect(x: bounds.width - horizontalPad - sideBtnSize, y: transportCenterY - sideBtnSize * 0.5, width: sideBtnSize, height: sideBtnSize)
+            shuffleButton.frame = CGRect(x: horizontalPad, y: transportCenterY - sideBtnH * 0.5, width: sideBtnW, height: sideBtnH)
+            repeatButton.frame = CGRect(x: bounds.width - horizontalPad - sideBtnW, y: transportCenterY - sideBtnH * 0.5, width: sideBtnW, height: sideBtnH)
 
             volumeBar.frame = CGRect(x: horizontalPad, y: volumeY, width: contentW, height: volumeH)
         } else {
@@ -481,7 +514,9 @@ final class AppleMusicPlayerContainerViewController: UIViewController {
             artworkShadowContainer.transform = .identity
             artworkShadowContainer.frame = CGRect(x: horizontalPad, y: headerY, width: miniSide, height: miniSide)
             artworkImageView.frame = artworkShadowContainer.bounds
-            artworkImageView.layer.cornerRadius = 8
+            artworkImageView.layer.cornerRadius = 7
+            artworkHairlineBorder.frame = artworkImageView.bounds
+            artworkHairlineBorder.cornerRadius = 7
             applyArtworkScale(playing: true, forMode: .lyrics)
 
             moreButton.frame = CGRect(x: bounds.width - horizontalPad - actionBtnSize, y: headerY + (miniSide - actionBtnSize) * 0.5, width: actionBtnSize, height: actionBtnSize)
@@ -489,10 +524,10 @@ final class AppleMusicPlayerContainerViewController: UIViewController {
 
             let textX = artworkShadowContainer.frame.maxX + 12
             let textMaxW = max(80, likeButton.frame.minX - textX - 10)
-            titleLabel.font = .systemFont(ofSize: 16, weight: .bold)
-            artistButton.titleLabel?.font = .systemFont(ofSize: 14, weight: .regular)
+            titleLabel.font = .systemFont(ofSize: 16.5, weight: .bold)
+            artistButton.titleLabel?.font = .systemFont(ofSize: 14.5, weight: .regular)
 
-            layoutTitleAndExplicitBadge(originX: textX, originY: headerY + 6, maxWidth: textMaxW, rowHeight: 21)
+            layoutTitleAndExplicitBadge(originX: textX, originY: headerY + 5, maxWidth: textMaxW, rowHeight: 21)
             artistButton.frame = CGRect(x: textX, y: headerY + 27, width: textMaxW, height: 19)
 
             updateEmbeddedLyricsInsets()
@@ -502,21 +537,38 @@ final class AppleMusicPlayerContainerViewController: UIViewController {
     private func layoutTitleAndExplicitBadge(originX: CGFloat, originY: CGFloat, maxWidth: CGFloat, rowHeight: CGFloat) {
         let showExplicit = currentSnapshot.isExplicit
         explicitBadge.isHidden = !showExplicit
+        let badgeSize: CGFloat = showExplicit ? 14 : 0
+        let badgeGap: CGFloat = showExplicit ? 6 : 0
+        let titleMaxW = max(20, maxWidth - badgeSize - badgeGap)
+        let naturalW = ceil(titleLabel.sizeThatFits(CGSize(width: CGFloat.greatestFiniteMagnitude, height: rowHeight)).width)
+        let finalTitleW = min(titleMaxW, naturalW)
+
+        titleFadeContainer.frame = CGRect(x: originX, y: originY, width: finalTitleW, height: rowHeight)
+        titleLabel.frame = CGRect(x: 0, y: 0, width: max(finalTitleW, naturalW), height: rowHeight)
+
+        if naturalW > titleMaxW + 2 {
+            titleFadeMask.frame = titleFadeContainer.bounds
+            titleFadeContainer.layer.mask = titleFadeMask
+        } else {
+            titleFadeContainer.layer.mask = nil
+        }
+
         if showExplicit {
-            let badgeSize: CGFloat = 15
-            let badgeGap: CGFloat = 6
-            let fit = titleLabel.sizeThatFits(CGSize(width: max(40, maxWidth - badgeSize - badgeGap), height: rowHeight))
-            let titleW = min(maxWidth - badgeSize - badgeGap, ceil(fit.width))
-            titleLabel.frame = CGRect(x: originX, y: originY, width: max(20, titleW), height: rowHeight)
             explicitBadge.frame = CGRect(
-                x: titleLabel.frame.maxX + badgeGap,
+                x: titleFadeContainer.frame.maxX + badgeGap,
                 y: originY + (rowHeight - badgeSize) * 0.5,
                 width: badgeSize,
                 height: badgeSize
             )
-        } else {
-            titleLabel.frame = CGRect(x: originX, y: originY, width: maxWidth, height: rowHeight)
         }
+    }
+
+    private func layoutStatusPill(centerX: CGFloat, y: CGFloat, maxWidth: CGFloat) {
+        guard !statusPillContainer.isHidden else { return }
+        let fit = statusPillLabel.sizeThatFits(CGSize(width: max(40, maxWidth - 16), height: 17))
+        let pillW = min(maxWidth, ceil(fit.width) + 16)
+        statusPillContainer.frame = CGRect(x: centerX - pillW * 0.5, y: y, width: pillW, height: 17)
+        statusPillLabel.frame = statusPillContainer.bounds.insetBy(dx: 8, dy: 0)
     }
 
     private func applyModeVisuals(for targetMode: AppleMusicPlayerMode) {
@@ -524,11 +576,11 @@ final class AppleMusicPlayerContainerViewController: UIViewController {
         controlsLayer.alpha = isNowPlaying ? 1.0 : 0.0
         lyricsContainerView.alpha = isNowPlaying ? 0.0 : 1.0
         lyricsToggleButton.isSelectedState = !isNowPlaying
-        lyricsToggleButton.setSymbol(isNowPlaying ? "quote.bubble" : "quote.bubble.fill", pointSize: 19, weight: .semibold)
-        artworkShadowContainer.layer.shadowOpacity = isNowPlaying ? (isPlayingVisual ? 0.52 : 0.34) : 0.28
-        artworkShadowContainer.layer.shadowRadius = isNowPlaying ? (isPlayingVisual ? 28 : 18) : 10
+        lyricsToggleButton.setSymbol(isNowPlaying ? "quote.bubble" : "quote.bubble.fill", pointSize: 19.5, weight: .semibold)
+        artworkShadowContainer.layer.shadowOpacity = isNowPlaying ? (isPlayingVisual ? 0.52 : 0.32) : 0.24
+        artworkShadowContainer.layer.shadowRadius = isNowPlaying ? (isPlayingVisual ? 32 : 18) : 10
         artworkShadowContainer.layer.shadowOffset = isNowPlaying
-            ? CGSize(width: 0, height: isPlayingVisual ? 18 : 10)
+            ? CGSize(width: 0, height: isPlayingVisual ? 20 : 10)
             : CGSize(width: 0, height: 4)
     }
 
@@ -537,7 +589,7 @@ final class AppleMusicPlayerContainerViewController: UIViewController {
             artworkShadowContainer.transform = .identity
             return
         }
-        let scale: CGFloat = playing ? 1.0 : 0.82
+        let scale: CGFloat = playing ? 1.0 : 0.80
         artworkShadowContainer.transform = CGAffineTransform(scaleX: scale, y: scale)
     }
 
@@ -567,8 +619,8 @@ final class AppleMusicPlayerContainerViewController: UIViewController {
 
     private func updateEmbeddedLyricsInsets() {
         guard let embeddedLyricsVC else { return }
-        let topInset = view.safeAreaInsets.top + 30 + 4 + 52 + 10
-        let bottomInset = max(12, view.safeAreaInsets.bottom + 4) + 56 + 6
+        let topInset = view.safeAreaInsets.top + 28 + 4 + 52 + 10
+        let bottomInset = max(12, view.safeAreaInsets.bottom + 4) + 54 + 6
         embeddedLyricsVC.customTopInset = topInset
         embeddedLyricsVC.customBottomInset = bottomInset
     }
@@ -604,6 +656,7 @@ final class AppleMusicPlayerContainerViewController: UIViewController {
         scrubber.onInteractionChanged = { [weak self] active, ratio in
             guard let self else { return }
             self.isScrubbing = active
+            self.animateScrubberLabels(active: active)
             if !active {
                 let dur = self.currentSnapshot.durationMs
                 if dur > 0 {
@@ -614,6 +667,21 @@ final class AppleMusicPlayerContainerViewController: UIViewController {
         }
 
         rebuildMoreMenu()
+    }
+
+    private func animateScrubberLabels(active: Bool) {
+        UIView.animate(
+            withDuration: 0.24,
+            delay: 0,
+            usingSpringWithDamping: 0.78,
+            initialSpringVelocity: 0.3,
+            options: [.allowUserInteraction, .beginFromCurrentState]
+        ) {
+            let color = UIColor.white.withAlphaComponent(active ? 0.94 : 0.54)
+            self.elapsedLabel.textColor = color
+            self.remainingLabel.textColor = color
+            self.layoutAllElements(for: self.mode)
+        }
     }
 
     private func rebuildMoreMenu() {
@@ -644,7 +712,7 @@ final class AppleMusicPlayerContainerViewController: UIViewController {
             })
         }
 
-        var audioChildren: [UIMenuElement] = [
+        let audioChildren: [UIMenuElement] = [
             UIAction(
                 title: "equalizer".localized,
                 image: UIImage(systemName: "slider.vertical.3")
@@ -658,13 +726,13 @@ final class AppleMusicPlayerContainerViewController: UIViewController {
                 self?.presentSpeedPitchSheet()
             },
             buildSleepTimerMenu(),
+            UIAction(
+                title: "player_spotify_connect".localized,
+                image: UIImage(systemName: "hifispeaker.2")
+            ) { [weak self] _ in
+                self?.dismissAndOpenURI("spotify:connect-device-picker")
+            },
         ]
-        audioChildren.append(UIAction(
-            title: "player_spotify_connect".localized,
-            image: UIImage(systemName: "hifispeaker.2")
-        ) { [weak self] _ in
-            self?.dismissAndOpenURI("spotify:connect-device-picker")
-        })
 
         let fallbackAction = UIAction(
             title: "player_open_native".localized,
@@ -866,7 +934,7 @@ final class AppleMusicPlayerContainerViewController: UIViewController {
 
         let bodyPan = UIPanGestureRecognizer(target: self, action: #selector(handleDismissPan(_:)))
         bodyPan.delegate = self
-        view.addGestureRecognizer(bodyPan)
+        cardShellView.addGestureRecognizer(bodyPan)
     }
 
     @objc private func handleGrabberTap() {
@@ -880,12 +948,15 @@ final class AppleMusicPlayerContainerViewController: UIViewController {
 
         switch gesture.state {
         case .changed:
-            view.transform = CGAffineTransform(translationX: 0, y: translationY)
+            let progress = min(1.0, translationY / 160.0)
+            cardShellView.layer.cornerRadius = 38.0 * progress
+            cardShellView.transform = CGAffineTransform(translationX: 0, y: translationY)
         case .ended, .cancelled:
             if translationY > 92 || velocityY > 680 {
                 isDismissing = true
                 UIView.animate(withDuration: 0.22, delay: 0, options: .curveEaseOut, animations: {
-                    self.view.transform = CGAffineTransform(translationX: 0, y: self.view.bounds.height + 24)
+                    self.cardShellView.layer.cornerRadius = 38.0
+                    self.cardShellView.transform = CGAffineTransform(translationX: 0, y: self.view.bounds.height + 24)
                 }) { _ in
                     self.view.isHidden = true
                     self.dismissPlayer(animated: false)
@@ -898,7 +969,8 @@ final class AppleMusicPlayerContainerViewController: UIViewController {
                     initialSpringVelocity: 0.5,
                     options: [.allowUserInteraction]
                 ) {
-                    self.view.transform = .identity
+                    self.cardShellView.layer.cornerRadius = 0
+                    self.cardShellView.transform = .identity
                 }
             }
         default:
@@ -969,16 +1041,15 @@ final class AppleMusicPlayerContainerViewController: UIViewController {
             albumArtProvider.refreshIfTrackChanged(force: false)
         }
 
-        // Play / Pause button & artwork breathing spring
         let symbolName = isPlayingVisual ? "pause.fill" : "play.fill"
-        playPauseButton.setSymbol(symbolName, pointSize: 40, weight: .bold, animated: animated && playingChanged)
+        playPauseButton.setSymbol(symbolName, pointSize: 44, weight: .bold, animated: animated && playingChanged)
 
         if playingChanged && mode == .nowPlaying && !isAnimatingMode {
             if animated {
                 UIView.animate(
-                    withDuration: 0.46,
+                    withDuration: 0.50,
                     delay: 0,
-                    usingSpringWithDamping: 0.72,
+                    usingSpringWithDamping: 0.74,
                     initialSpringVelocity: 0.35,
                     options: [.allowUserInteraction, .beginFromCurrentState]
                 ) {
@@ -991,28 +1062,27 @@ final class AppleMusicPlayerContainerViewController: UIViewController {
             }
         }
 
-        // Shuffle & Repeat
         shuffleButton.isSelectedState = snap.isShuffling
-        shuffleButton.alpha = snap.canToggleShuffle ? 1.0 : 0.38
+        shuffleButton.alpha = snap.canToggleShuffle ? 1.0 : 0.35
         shuffleButton.isUserInteractionEnabled = snap.canToggleShuffle
 
         switch snap.repeatMode {
         case .off:
-            repeatButton.setSymbol("repeat", pointSize: 16, weight: .semibold)
+            repeatButton.setSymbol("repeat", pointSize: 16.5, weight: .semibold)
             repeatButton.isSelectedState = false
         case .context:
-            repeatButton.setSymbol("repeat", pointSize: 16, weight: .semibold)
+            repeatButton.setSymbol("repeat", pointSize: 16.5, weight: .semibold)
             repeatButton.isSelectedState = true
         case .track:
-            repeatButton.setSymbol("repeat.1", pointSize: 16, weight: .semibold)
+            repeatButton.setSymbol("repeat.1", pointSize: 16.5, weight: .semibold)
             repeatButton.isSelectedState = true
         }
-        repeatButton.alpha = snap.canToggleRepeat ? 1.0 : 0.38
+        repeatButton.alpha = snap.canToggleRepeat ? 1.0 : 0.35
         repeatButton.isUserInteractionEnabled = snap.canToggleRepeat
 
         scrubber.isEnabled = snap.canSeek && snap.durationMs > 0
-        prevButton.alpha = snap.canSkipPrevious ? 1.0 : 0.40
-        nextButton.alpha = snap.canSkipNext ? 1.0 : 0.40
+        prevButton.alpha = snap.canSkipPrevious ? 1.0 : 0.38
+        nextButton.alpha = snap.canSkipNext ? 1.0 : 0.38
 
         updateProgressUI()
         updateAudioOutputDisplay()
@@ -1038,13 +1108,17 @@ final class AppleMusicPlayerContainerViewController: UIViewController {
 
     private func updateLikeButtonVisual(animated: Bool) {
         let symbol = (hasKnownSavedState && isSavedTrack) ? "heart.fill" : "heart"
-        likeButton.setSymbol(symbol, pointSize: 14.5, weight: .semibold)
+        likeButton.setSymbol(symbol, pointSize: 13.5, weight: .semibold)
         likeButton.isSelectedState = hasKnownSavedState && isSavedTrack
         likeButton.alpha = (currentTrackId != nil && EeveeCollectionCanMutateSavedState()) ? 1.0 : 0.55
     }
 
     private func applyArtworkImage(_ image: UIImage?, colors: [UIColor], animated: Bool, isInitial: Bool) {
         dominantColors = colors
+        if let base = colors.first {
+            cardShellView.backgroundColor = base.blendedWithBlack(fraction: 0.78)
+            artworkShadowContainer.layer.shadowColor = base.blendedWithBlack(fraction: 0.50).cgColor
+        }
         if let image {
             if isInitial {
                 backgroundView.setInitialArtwork(image, dominantColors: colors)
@@ -1061,9 +1135,6 @@ final class AppleMusicPlayerContainerViewController: UIViewController {
                 }
             } else {
                 artworkImageView.image = image
-            }
-            if let accent = colors.first {
-                artworkShadowContainer.layer.shadowColor = accent.blendedWithBlack(fraction: 0.55).cgColor
             }
         }
     }
@@ -1082,7 +1153,7 @@ final class AppleMusicPlayerContainerViewController: UIViewController {
         } else {
             symbol = "airplayaudio"
         }
-        outputButton.setSymbol(symbol, pointSize: 19, weight: .semibold)
+        outputButton.setSymbol(symbol, pointSize: 19.5, weight: .semibold)
         outputNameLabel.text = portName
     }
 
@@ -1097,7 +1168,15 @@ final class AppleMusicPlayerContainerViewController: UIViewController {
         if UserDefaults.equalizerOptions.enabled {
             tags.append("EQ")
         }
-        statusPillLabel.text = tags.joined(separator: "  \u{00B7}  ")
+        let joined = tags.joined(separator: " \u{00B7} ")
+        statusPillLabel.text = joined
+        statusPillContainer.isHidden = joined.isEmpty
+        if !statusPillContainer.isHidden && !isAnimatingMode {
+            let bounds = view.bounds
+            let horizontalPad: CGFloat = min(32, max(26, bounds.width * 0.072))
+            let contentW = max(200, bounds.width - horizontalPad * 2)
+            layoutStatusPill(centerX: bounds.midX, y: elapsedLabel.frame.minY, maxWidth: max(60, contentW - 124))
+        }
     }
 
     private func startDisplayLinkIfNeeded() {
@@ -1139,18 +1218,16 @@ final class AppleMusicPlayerContainerViewController: UIViewController {
 extension AppleMusicPlayerContainerViewController: UIGestureRecognizerDelegate {
     func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
         guard let pan = gestureRecognizer as? UIPanGestureRecognizer else { return true }
-        // In lyrics mode, only topDismissArea (above lyrics) drags the whole player down so lyrics scroll freely.
         if mode == .lyrics {
-            let loc = pan.location(in: view)
+            let loc = pan.location(in: cardShellView)
             return loc.y < view.safeAreaInsets.top + 96
         }
-        // In Now Playing mode, ignore drags starting on interactive sliders.
-        let loc = pan.location(in: view)
+        let loc = pan.location(in: cardShellView)
         if scrubber.frame.insetBy(dx: -8, dy: -12).contains(loc)
             || volumeBar.frame.insetBy(dx: -8, dy: -12).contains(loc) {
             return false
         }
-        let velocity = pan.velocity(in: view)
+        let velocity = pan.velocity(in: cardShellView)
         return velocity.y > 0 && abs(velocity.y) > abs(velocity.x) * 1.15
     }
 }
@@ -1158,7 +1235,7 @@ extension AppleMusicPlayerContainerViewController: UIGestureRecognizerDelegate {
 private extension UIColor {
     func blendedWithBlack(fraction: CGFloat) -> UIColor {
         var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
-        guard getRed(&r, green: &g, blue: &b, alpha: &a) else { return .black }
+        guard getRed(&r, green: &g, blue: &b, alpha: &a) else { return UIColor(white: 0.08, alpha: 1.0) }
         let keep = max(0, min(1, 1 - fraction))
         return UIColor(red: r * keep, green: g * keep, blue: b * keep, alpha: 1.0)
     }

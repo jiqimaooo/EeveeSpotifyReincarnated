@@ -4,7 +4,7 @@ import MediaPlayer
 import UIKit
 
 /// Apple Music-style pill slider that smoothly thickens with a spring animation on touch
-/// and emits continuous scrub values without jumpy native UISlider thumb jitter.
+/// and emits continuous scrub values without native UISlider thumb jitter.
 final class AppleMusicFluidSlider: UIControl {
     private let trackContainer = UIView()
     private let trackBackground = UIView()
@@ -13,8 +13,8 @@ final class AppleMusicFluidSlider: UIControl {
 
     private var _value: CGFloat = 0
     private(set) var isInteracting = false
-    private var restingHeight: CGFloat = 6.5
-    private var expandedHeight: CGFloat = 12.0
+    private let restingHeight: CGFloat = 7.0
+    private let expandedHeight: CGFloat = 13.0
 
     var value: CGFloat {
         get { _value }
@@ -32,6 +32,8 @@ final class AppleMusicFluidSlider: UIControl {
     override init(frame: CGRect) {
         super.init(frame: frame)
         backgroundColor = .clear
+        overrideUserInterfaceStyle = .dark
+        EeveeMarkGlassOwnView(self)
         isExclusiveTouch = true
 
         trackContainer.isUserInteractionEnabled = false
@@ -40,11 +42,11 @@ final class AppleMusicFluidSlider: UIControl {
         addSubview(trackContainer)
 
         trackBackground.isUserInteractionEnabled = false
-        trackBackground.backgroundColor = UIColor.white.withAlphaComponent(0.24)
+        trackBackground.backgroundColor = UIColor.white.withAlphaComponent(0.20)
         trackContainer.addSubview(trackBackground)
 
         fillView.isUserInteractionEnabled = false
-        fillView.backgroundColor = UIColor.white.withAlphaComponent(0.76)
+        fillView.backgroundColor = UIColor.white.withAlphaComponent(0.70)
         trackContainer.addSubview(fillView)
     }
 
@@ -75,7 +77,7 @@ final class AppleMusicFluidSlider: UIControl {
         guard isEnabled else { return false }
         isInteracting = true
         impactFeedback.prepare()
-        impactFeedback.impactOccurred(intensity: 0.55)
+        impactFeedback.impactOccurred(intensity: 0.5)
         updateValue(for: touch)
         animateInteraction(true)
         onInteractionChanged?(true, _value)
@@ -119,7 +121,7 @@ final class AppleMusicFluidSlider: UIControl {
     private func animateInteraction(_ active: Bool) {
         let h = active ? expandedHeight : restingHeight
         UIView.animate(
-            withDuration: active ? 0.22 : 0.34,
+            withDuration: active ? 0.24 : 0.38,
             delay: 0,
             usingSpringWithDamping: active ? 0.72 : 0.80,
             initialSpringVelocity: 0.3,
@@ -133,8 +135,8 @@ final class AppleMusicFluidSlider: UIControl {
             )
             self.trackContainer.layer.cornerRadius = h * 0.5
             self.trackBackground.frame = self.trackContainer.bounds
-            self.trackBackground.backgroundColor = UIColor.white.withAlphaComponent(active ? 0.30 : 0.24)
-            self.fillView.backgroundColor = UIColor.white.withAlphaComponent(active ? 0.98 : 0.76)
+            self.trackBackground.backgroundColor = UIColor.white.withAlphaComponent(active ? 0.28 : 0.20)
+            self.fillView.backgroundColor = UIColor.white.withAlphaComponent(active ? 0.96 : 0.70)
             self.updateFillFrame()
         }
     }
@@ -153,15 +155,17 @@ final class AppleMusicVolumeBarView: UIView {
     override init(frame: CGRect) {
         super.init(frame: frame)
         backgroundColor = .clear
+        overrideUserInterfaceStyle = .dark
+        EeveeMarkGlassOwnView(self)
 
-        let symConfig = UIImage.SymbolConfiguration(pointSize: 12, weight: .semibold)
+        let symConfig = UIImage.SymbolConfiguration(pointSize: 12.5, weight: .semibold)
         minIcon.image = UIImage(systemName: "speaker.fill", withConfiguration: symConfig)
-        minIcon.tintColor = UIColor.white.withAlphaComponent(0.55)
+        minIcon.tintColor = UIColor.white.withAlphaComponent(0.54)
         minIcon.contentMode = .scaleAspectFit
         addSubview(minIcon)
 
         maxIcon.image = UIImage(systemName: "speaker.wave.3.fill", withConfiguration: symConfig)
-        maxIcon.tintColor = UIColor.white.withAlphaComponent(0.55)
+        maxIcon.tintColor = UIColor.white.withAlphaComponent(0.54)
         maxIcon.contentMode = .scaleAspectFit
         addSubview(maxIcon)
 
@@ -208,7 +212,7 @@ final class AppleMusicVolumeBarView: UIView {
     override func layoutSubviews() {
         super.layoutSubviews()
         let iconSize: CGFloat = 16
-        let gap: CGFloat = 12
+        let gap: CGFloat = 13
         minIcon.frame = CGRect(x: 0, y: (bounds.height - iconSize) * 0.5, width: iconSize, height: iconSize)
         maxIcon.frame = CGRect(x: bounds.width - iconSize, y: (bounds.height - iconSize) * 0.5, width: iconSize, height: iconSize)
         let sliderX = iconSize + gap
@@ -228,11 +232,11 @@ final class AppleMusicVolumeBarView: UIView {
     }
 
     private func animateIcons(expanded: Bool) {
-        UIView.animate(withDuration: 0.22, delay: 0, options: [.allowUserInteraction, .beginFromCurrentState]) {
-            let color = UIColor.white.withAlphaComponent(expanded ? 0.92 : 0.55)
+        UIView.animate(withDuration: 0.24, delay: 0, options: [.allowUserInteraction, .beginFromCurrentState]) {
+            let color = UIColor.white.withAlphaComponent(expanded ? 0.95 : 0.54)
             self.minIcon.tintColor = color
             self.maxIcon.tintColor = color
-            let scale: CGFloat = expanded ? 1.08 : 1.0
+            let scale: CGFloat = expanded ? 1.12 : 1.0
             self.minIcon.transform = CGAffineTransform(scaleX: scale, y: scale)
             self.maxIcon.transform = CGAffineTransform(scaleX: scale, y: scale)
         }
@@ -248,10 +252,12 @@ final class AppleMusicTransportButton: UIButton {
     init(haloDiameter: CGFloat) {
         self.haloDiameter = haloDiameter
         super.init(frame: .zero)
+        overrideUserInterfaceStyle = .dark
+        EeveeMarkGlassOwnView(self)
         tintColor = .white
         adjustsImageWhenHighlighted = false
 
-        haloView.backgroundColor = UIColor.white.withAlphaComponent(0.18)
+        haloView.backgroundColor = UIColor.white.withAlphaComponent(0.16)
         haloView.alpha = 0
         haloView.isUserInteractionEnabled = false
         haloView.layer.cornerRadius = haloDiameter * 0.5
@@ -274,7 +280,7 @@ final class AppleMusicTransportButton: UIButton {
 
     func setSymbol(_ name: String, pointSize: CGFloat, weight: UIImage.SymbolWeight = .bold, animated: Bool = false) {
         let cfg = UIImage.SymbolConfiguration(pointSize: pointSize, weight: weight)
-        let img = UIImage(systemName: name, withConfiguration: cfg)
+        let img = UIImage(systemName: name, withConfiguration: cfg)?.withRenderingMode(.alwaysTemplate)
         if animated {
             UIView.transition(with: self, duration: 0.16, options: [.transitionCrossDissolve, .allowUserInteraction]) {
                 self.setImage(img, for: .normal)
@@ -286,18 +292,18 @@ final class AppleMusicTransportButton: UIButton {
 
     @objc private func handlePressDown() {
         feedback.impactOccurred(intensity: 0.55)
-        UIView.animate(withDuration: 0.14, delay: 0, options: [.allowUserInteraction, .curveEaseOut, .beginFromCurrentState]) {
-            self.transform = CGAffineTransform(scaleX: 0.86, y: 0.86)
+        UIView.animate(withDuration: 0.13, delay: 0, options: [.allowUserInteraction, .curveEaseOut, .beginFromCurrentState]) {
+            self.transform = CGAffineTransform(scaleX: 0.85, y: 0.85)
             self.haloView.alpha = 1.0
-            self.haloView.transform = CGAffineTransform(scaleX: 1.06, y: 1.06)
+            self.haloView.transform = CGAffineTransform(scaleX: 1.05, y: 1.05)
         }
     }
 
     @objc private func handlePressUp() {
         UIView.animate(
-            withDuration: 0.34,
+            withDuration: 0.36,
             delay: 0,
-            usingSpringWithDamping: 0.68,
+            usingSpringWithDamping: 0.66,
             initialSpringVelocity: 0.55,
             options: [.allowUserInteraction, .beginFromCurrentState]
         ) {
@@ -308,13 +314,35 @@ final class AppleMusicTransportButton: UIButton {
     }
 }
 
-/// Circular translucent button adopting iOS 26 UIGlassEffect(.clear) with clean iOS 15-25 blur fallback.
-final class AppleMusicGlassIconButton: UIView {
-    private let glassView = UIVisualEffectView(effect: nil)
-    private let activeFillView = UIView()
+/// Refined Apple Music-style circular/rounded-square icon button with subtle translucent fill
+/// over the vibrant fluid backdrop (avoiding heavy muddy blur borders).
+final class AppleMusicIconPillButton: UIView {
+    enum Shape {
+        case circle
+        case roundedSquare(CGFloat)
+    }
+
+    private let platterView = UIView()
     let button = UIButton(type: .custom)
     private let feedback = UIImpactFeedbackGenerator(style: .light)
-    private var isGlassAlwaysVisible: Bool
+    private let shape: Shape
+    private var isPressed = false
+
+    var restingFillColor: UIColor = .clear {
+        didSet { updateVisualState(animated: false) }
+    }
+
+    var activeFillColor: UIColor = UIColor.white.withAlphaComponent(0.24) {
+        didSet { updateVisualState(animated: false) }
+    }
+
+    var inactiveTintColor: UIColor = UIColor.white.withAlphaComponent(0.68) {
+        didSet { updateVisualState(animated: false) }
+    }
+
+    var activeTintColor: UIColor = .white {
+        didSet { updateVisualState(animated: false) }
+    }
 
     var isSelectedState: Bool = false {
         didSet {
@@ -323,48 +351,21 @@ final class AppleMusicGlassIconButton: UIView {
         }
     }
 
-    var activeTintColor: UIColor = .white {
-        didSet { updateVisualState(animated: false) }
-    }
-
-    var inactiveTintColor: UIColor = UIColor.white.withAlphaComponent(0.72) {
-        didSet { updateVisualState(animated: false) }
-    }
-
-    var activeBackgroundColor: UIColor = UIColor.white.withAlphaComponent(0.24) {
-        didSet { updateVisualState(animated: false) }
-    }
-
-    init(alwaysShowGlass: Bool = true) {
-        self.isGlassAlwaysVisible = alwaysShowGlass
+    init(shape: Shape = .circle, restingFillColor: UIColor = .clear) {
+        self.shape = shape
+        self.restingFillColor = restingFillColor
         super.init(frame: .zero)
         backgroundColor = .clear
         overrideUserInterfaceStyle = .dark
         EeveeMarkGlassOwnView(self)
 
-        glassView.overrideUserInterfaceStyle = .dark
-        glassView.isUserInteractionEnabled = false
-        EeveeMarkGlassOwnView(glassView)
-        if #available(iOS 26.0, *) {
-            let effect = UIGlassEffect(style: .clear)
-            effect.isInteractive = true
-            glassView.effect = effect
-            glassView.cornerConfiguration = .capsule()
-        } else {
-            glassView.effect = UIBlurEffect(style: .systemUltraThinMaterialDark)
-            glassView.layer.masksToBounds = true
-            glassView.layer.borderWidth = 0.5
-            glassView.layer.borderColor = UIColor.white.withAlphaComponent(0.20).cgColor
-        }
-        addSubview(glassView)
-
-        activeFillView.isUserInteractionEnabled = false
-        activeFillView.alpha = 0
-        addSubview(activeFillView)
+        platterView.isUserInteractionEnabled = false
+        platterView.layer.cornerCurve = .continuous
+        addSubview(platterView)
 
         button.tintColor = inactiveTintColor
         button.adjustsImageWhenHighlighted = false
-        button.addTarget(self, action: #selector(handleDown), for: .touchDown)
+        button.addTarget(self, action: #selector(handleDown), for: [.touchDown, .touchDragEnter])
         button.addTarget(self, action: #selector(handleUp), for: [.touchUpInside, .touchUpOutside, .touchCancel, .touchDragExit])
         addSubview(button)
 
@@ -377,32 +378,31 @@ final class AppleMusicGlassIconButton: UIView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        let r = min(bounds.width, bounds.height) * 0.5
-        glassView.frame = bounds
-        activeFillView.frame = bounds
-        activeFillView.layer.cornerRadius = r
-        if #available(iOS 26.0, *) {
-            glassView.cornerConfiguration = .capsule()
-        } else {
-            glassView.layer.cornerRadius = r
+        platterView.frame = bounds
+        switch shape {
+        case .circle:
+            platterView.layer.cornerRadius = min(bounds.width, bounds.height) * 0.5
+        case .roundedSquare(let radius):
+            platterView.layer.cornerRadius = radius
         }
         button.frame = bounds
     }
 
     func setSymbol(_ name: String, pointSize: CGFloat, weight: UIImage.SymbolWeight = .semibold) {
         let cfg = UIImage.SymbolConfiguration(pointSize: pointSize, weight: weight)
-        button.setImage(UIImage(systemName: name, withConfiguration: cfg), for: .normal)
+        let img = UIImage(systemName: name, withConfiguration: cfg)?.withRenderingMode(.alwaysTemplate)
+        button.setImage(img, for: .normal)
     }
 
     func pulse() {
         feedback.impactOccurred(intensity: 0.65)
         UIView.animate(withDuration: 0.12, delay: 0, options: [.allowUserInteraction, .curveEaseOut]) {
-            self.transform = CGAffineTransform(scaleX: 1.22, y: 1.22)
+            self.transform = CGAffineTransform(scaleX: 1.24, y: 1.24)
         } completion: { _ in
             UIView.animate(
-                withDuration: 0.34,
+                withDuration: 0.36,
                 delay: 0,
-                usingSpringWithDamping: 0.62,
+                usingSpringWithDamping: 0.60,
                 initialSpringVelocity: 0.6,
                 options: [.allowUserInteraction]
             ) {
@@ -412,11 +412,17 @@ final class AppleMusicGlassIconButton: UIView {
     }
 
     private func updateVisualState(animated: Bool) {
+        let targetBg: UIColor
+        if isPressed {
+            targetBg = isSelectedState ? activeFillColor : UIColor.white.withAlphaComponent(0.24)
+        } else {
+            targetBg = isSelectedState ? activeFillColor : restingFillColor
+        }
+        let targetTint = isSelectedState ? activeTintColor : inactiveTintColor
+
         let apply = {
-            self.glassView.alpha = (self.isGlassAlwaysVisible || self.isSelectedState) ? 1.0 : 0.0
-            self.activeFillView.backgroundColor = self.activeBackgroundColor
-            self.activeFillView.alpha = self.isSelectedState ? 1.0 : 0.0
-            self.button.tintColor = self.isSelectedState ? self.activeTintColor : self.inactiveTintColor
+            self.platterView.backgroundColor = targetBg
+            self.button.tintColor = targetTint
         }
         if animated {
             UIView.animate(withDuration: 0.22, delay: 0, options: [.allowUserInteraction, .beginFromCurrentState], animations: apply)
@@ -426,14 +432,18 @@ final class AppleMusicGlassIconButton: UIView {
     }
 
     @objc private func handleDown() {
+        isPressed = true
+        updateVisualState(animated: true)
         UIView.animate(withDuration: 0.12, delay: 0, options: [.allowUserInteraction, .curveEaseOut, .beginFromCurrentState]) {
             self.transform = CGAffineTransform(scaleX: 0.90, y: 0.90)
         }
     }
 
     @objc private func handleUp() {
+        isPressed = false
+        updateVisualState(animated: true)
         UIView.animate(
-            withDuration: 0.28,
+            withDuration: 0.30,
             delay: 0,
             usingSpringWithDamping: 0.72,
             initialSpringVelocity: 0.4,
@@ -473,6 +483,7 @@ final class AppleMusicSpeedPitchSheetViewController: UIViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
+        EeveeMarkGlassOwnView(view)
         view.backgroundColor = UIColor(red: 0.10, green: 0.10, blue: 0.13, alpha: 1.0)
 
         titleLabel.text = "speed_pitch".localized

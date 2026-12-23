@@ -348,7 +348,8 @@ static uint64_t computeClassFlags(Class cls) {
         strstr(raw, "TabBarEditorView") != NULL ||
         strstr(raw, "CoverBackdrop") != NULL ||
         strstr(raw, "HeroCover") != NULL ||
-        strstr(raw, "PlaylistActionRow") != NULL) {
+        strstr(raw, "PlaylistActionRow") != NULL ||
+        strstr(raw, "AppleMusic") != NULL) {
         flags |= EeveeClsFlagOwnView;
     }
 
@@ -1037,6 +1038,7 @@ static BOOL isProtectedDarkClassNameCStr(const char *raw) {
             strstr(raw, "NPV") != NULL ||
             strstr(raw, "Lyrics") != NULL ||
             strstr(raw, "Karaoke") != NULL ||
+            strstr(raw, "AppleMusic") != NULL ||
             strstr(raw, "Canvas") != NULL ||
             strstr(raw, "Fullscreen") != NULL ||
             strstr(raw, "WatchFeed") != NULL ||

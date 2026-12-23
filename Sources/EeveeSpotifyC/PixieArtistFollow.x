@@ -20,8 +20,8 @@
 @end
 
 @protocol EeveePixieCollectionMutator <NSObject>
-- (void)addURL:(NSURL *)url showUIConfirmation:(BOOL)show completion:(void (^ _Nullable)(NSError * _Nullable error))completion;
-- (void)removeURL:(NSURL *)url showUIConfirmation:(BOOL)show completion:(void (^ _Nullable)(NSError * _Nullable error))completion;
+- (void)addURL:(NSURL *)url showUIConfirmation:(BOOL)show completion:(void (^ _Nullable)(BOOL success))completion;
+- (void)removeURL:(NSURL *)url showUIConfirmation:(BOOL)show completion:(void (^ _Nullable)(BOOL success))completion;
 @end
 
 static __weak id sg_provider;
@@ -282,10 +282,10 @@ BOOL EeveeCollectionSetTrackSaved(NSString *uri, BOOL saved, void (^ _Nullable c
         }
         return NO;
     }
-    void (^done)(NSError *) = ^(NSError *error) {
+    void (^done)(BOOL) = ^(BOOL success) {
         if (!completion) return;
         dispatch_async(dispatch_get_main_queue(), ^{
-            completion(error == nil);
+            completion(success);
         });
     };
     if (saved) {
