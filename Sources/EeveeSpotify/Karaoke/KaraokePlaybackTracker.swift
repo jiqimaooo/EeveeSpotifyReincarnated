@@ -6,17 +6,40 @@ extension Notification.Name {
     static let eeveeKaraokePlaybackStateChanged = Notification.Name("EeveeKaraokePlaybackStateChanged")
 }
 
+struct KaraokeUpcomingTrackSnapshot: Equatable {
+    var trackId: String?
+    var trackURI: String
+    var title: String
+    var artist: String
+    var artworkURL: String?
+}
+
 struct KaraokePlaybackSnapshot: Equatable {
     var trackId: String?
     var trackTitle: String
     var artistName: String
     var albumName: String
+    var albumURI: String?
+    var artistURI: String?
+    var artworkURL: String?
+    var saveTrackURI: String?
+    var isExplicit: Bool
+    var isPodcast: Bool
+    var isMusicVideo: Bool
     var positionMs: Int
     var durationMs: Int
     var isPlaying: Bool
     var isPaused: Bool
     var isBuffering: Bool
     var playbackSpeed: Double
+    var isShuffling: Bool
+    var repeatMode: KaraokeRepeatMode
+    var canSeek: Bool
+    var canSkipNext: Bool
+    var canSkipPrevious: Bool
+    var canToggleShuffle: Bool
+    var canToggleRepeat: Bool
+    var upcomingTracks: [KaraokeUpcomingTrackSnapshot]
 
     var isEffectivelyPlaying: Bool {
         isPlaying && !isPaused && !isBuffering && playbackSpeed > 0.001
@@ -40,6 +63,21 @@ final class KaraokePlaybackTracker {
     private var lastTrackTitle: String = ""
     private var lastArtistName: String = ""
     private var lastAlbumName: String = ""
+    private var lastAlbumURI: String?
+    private var lastArtistURI: String?
+    private var lastArtworkURL: String?
+    private var lastSaveTrackURI: String?
+    private var lastIsExplicit: Bool = false
+    private var lastIsPodcast: Bool = false
+    private var lastIsMusicVideo: Bool = false
+    private var lastIsShuffling: Bool = false
+    private var lastRepeatMode: KaraokeRepeatMode = .off
+    private var lastCanSeek: Bool = true
+    private var lastCanSkipNext: Bool = true
+    private var lastCanSkipPrevious: Bool = true
+    private var lastCanToggleShuffle: Bool = true
+    private var lastCanToggleRepeat: Bool = true
+    private var lastUpcomingTracks: [KaraokeUpcomingTrackSnapshot] = []
     private var lastTrackId: String?
     // Only ever set from the player observer, unlike lastTrackId (which a lyrics fetch also sets).
     private var observedTrackId: String?
@@ -139,6 +177,21 @@ final class KaraokePlaybackTracker {
         let rawIsBuffering = safeValue("isBuffering") as? Bool
         let rawDuration = (safeValue("duration") as? NSNumber)?.doubleValue
 
+        let optionsObj = safeValue("options") as AnyObject?
+        let rawShuffling = safeBool(on: optionsObj, key: "shufflingContext")
+        let rawRepeatingContext = safeBool(on: optionsObj, key: "repeatingContext")
+        let rawRepeatingTrack = safeBool(on: optionsObj, key: "repeatingTrack")
+
+        let restrictionsObj = safeValue("restrictions") as AnyObject?
+        let disallowSeeking = safeBool(on: restrictionsObj, key: "disallowSeeking") ?? false
+        let disallowSkipNext = safeBool(on: restrictionsObj, key: "disallowSkippingToNextTrack") ?? false
+        let disallowSkipPrev = safeBool(on: restrictionsObj, key: "disallowSkippingToPreviousTrack") ?? false
+        let disallowShuffle = safeBool(on: restrictionsObj, key: "disallowTogglingShuffle") ?? false
+        let disallowRepCtx = safeBool(on: restrictionsObj, key: "disallowTogglingRepeatContext") ?? false
+        let disallowRepTrk = safeBool(on: restrictionsObj, key: "disallowTogglingRepeatTrack") ?? false
+
+        let upcomingTracks = extractUpcomingTracks(from: safeValue("future"))
+
         let isNonTrackItem = trackId == nil && !uriString.isEmpty
 
         queue.async {
@@ -149,6 +202,11 @@ final class KaraokePlaybackTracker {
             let previousTitle = self.lastTrackTitle
             let previousArtist = self.lastArtistName
             let previousDuration = self.lastDurationMs
+            let previousShuffling = self.lastIsShuffling
+            let previousRepeatMode = self.lastRepeatMode
+            let previousArtworkURL = self.lastArtworkURL
+            let previousSaveTrackURI = self.lastSaveTrackURI
+            let previousUpcoming = self.lastUpcomingTracks
 
             let speed = (rawSpeed?.isFinite == true) ? rawSpeed! : self.lastPlaybackSpeed
             let isPlaying = rawIsPlaying ?? self.lastIsPlaying
@@ -160,6 +218,27 @@ final class KaraokePlaybackTracker {
             self.lastIsPlaying = isPlaying
             self.lastIsPaused = isPaused
             self.lastIsBuffering = isBuffering
+
+            if let rawShuffling {
+                self.lastIsShuffling = rawShuffling
+            }
+            if rawRepeatingTrack != nil || rawRepeatingContext != nil {
+                if rawRepeatingTrack == true {
+                    self.lastRepeatMode = .track
+                } else if rawRepeatingContext == true {
+                    self.lastRepeatMode = .context
+                } else {
+                    self.lastRepeatMode = .off
+                }
+            }
+            self.lastCanSeek = !disallowSeeking
+            self.lastCanSkipNext = !disallowSkipNext
+            self.lastCanSkipPrevious = !disallowSkipPrev
+            self.lastCanToggleShuffle = !disallowShuffle
+            self.lastCanToggleRepeat = !(disallowRepCtx && disallowRepTrk)
+            if let upcomingTracks {
+                self.lastUpcomingTracks = upcomingTracks
+            }
 
             if effectivelyPlaying {
                 if self.playingStartedStamp == 0 {
@@ -246,12 +325,43 @@ final class KaraokePlaybackTracker {
                 self.lastAlbumName = ""
             }
 
+            if let albumURI = extractedMeta.albumURI {
+                self.lastAlbumURI = albumURI
+            } else if self.observedTrackId != previousObservedTrackId {
+                self.lastAlbumURI = nil
+            }
+            if let artistURI = extractedMeta.artistURI {
+                self.lastArtistURI = artistURI
+            } else if self.observedTrackId != previousObservedTrackId {
+                self.lastArtistURI = nil
+            }
+            if let artworkURL = extractedMeta.artworkURL {
+                self.lastArtworkURL = artworkURL
+            } else if self.observedTrackId != previousObservedTrackId {
+                self.lastArtworkURL = nil
+            }
+            if let saveURI = extractedMeta.saveTrackURI {
+                self.lastSaveTrackURI = saveURI
+            } else if let trackId = self.observedTrackId {
+                self.lastSaveTrackURI = "spotify:track:\(trackId)"
+            } else if self.observedTrackId != previousObservedTrackId {
+                self.lastSaveTrackURI = nil
+            }
+            self.lastIsExplicit = extractedMeta.isExplicit
+            self.lastIsPodcast = extractedMeta.isPodcast || uriString.hasPrefix("spotify:episode:") || uriString.hasPrefix("spotify:show:")
+            self.lastIsMusicVideo = extractedMeta.isMusicVideo
+
             let trackChanged = self.lastTrackId != previousTrackId || self.observedTrackId != previousObservedTrackId
             let stateChanged = trackChanged
                 || effectivelyPlaying != previousEffectivePlaying
                 || self.lastTrackTitle != previousTitle
                 || self.lastArtistName != previousArtist
                 || self.lastDurationMs != previousDuration
+                || self.lastIsShuffling != previousShuffling
+                || self.lastRepeatMode != previousRepeatMode
+                || self.lastArtworkURL != previousArtworkURL
+                || self.lastSaveTrackURI != previousSaveTrackURI
+                || self.lastUpcomingTracks != previousUpcoming
 
             if trackChanged {
                 KaraokeLyricsStore.shared.notify()
@@ -320,6 +430,26 @@ final class KaraokePlaybackTracker {
         }
     }
 
+    func applyOptimisticShuffle(_ shuffling: Bool) {
+        queue.async {
+            guard self.lastIsShuffling != shuffling else { return }
+            self.lastIsShuffling = shuffling
+            DispatchQueue.main.async {
+                NotificationCenter.default.post(name: .eeveeKaraokePlaybackStateChanged, object: nil)
+            }
+        }
+    }
+
+    func applyOptimisticRepeatMode(_ mode: KaraokeRepeatMode) {
+        queue.async {
+            guard self.lastRepeatMode != mode else { return }
+            self.lastRepeatMode = mode
+            DispatchQueue.main.async {
+                NotificationCenter.default.post(name: .eeveeKaraokePlaybackStateChanged, object: nil)
+            }
+        }
+    }
+
     /// A lyrics request names the playing track only while the player observer has reported
     /// none: Spotify also asks lyrics for the songs around the playing one.
     func updateTrackIdFromLyricsFetch(_ trackId: String) {
@@ -355,12 +485,27 @@ final class KaraokePlaybackTracker {
                 trackTitle: lastTrackTitle,
                 artistName: lastArtistName,
                 albumName: lastAlbumName,
+                albumURI: lastAlbumURI,
+                artistURI: lastArtistURI,
+                artworkURL: lastArtworkURL,
+                saveTrackURI: lastSaveTrackURI,
+                isExplicit: lastIsExplicit,
+                isPodcast: lastIsPodcast,
+                isMusicVideo: lastIsMusicVideo,
                 positionMs: Self.safeIntMs(fromSeconds: sec),
                 durationMs: lastDurationMs,
                 isPlaying: lastIsPlaying,
                 isPaused: lastIsPaused,
                 isBuffering: lastIsBuffering,
-                playbackSpeed: lastPlaybackSpeed
+                playbackSpeed: lastPlaybackSpeed,
+                isShuffling: lastIsShuffling,
+                repeatMode: lastRepeatMode,
+                canSeek: lastCanSeek,
+                canSkipNext: lastCanSkipNext,
+                canSkipPrevious: lastCanSkipPrevious,
+                canToggleShuffle: lastCanToggleShuffle,
+                canToggleRepeat: lastCanToggleRepeat,
+                upcomingTracks: lastUpcomingTracks
             )
         }
 
@@ -450,31 +595,140 @@ final class KaraokePlaybackTracker {
         return est
     }
 
-    private func extractTrackMetadata(from trackObj: AnyObject?) -> (title: String, artist: String, album: String) {
-        guard let trackObj else { return ("", "", "") }
-        var title = ""
-        var artist = ""
-        var album = ""
+    private struct ExtractedTrackMetadata {
+        var title: String = ""
+        var artist: String = ""
+        var album: String = ""
+        var albumURI: String?
+        var artistURI: String?
+        var artworkURL: String?
+        var saveTrackURI: String?
+        var isExplicit: Bool = false
+        var isPodcast: Bool = false
+        var isMusicVideo: Bool = false
+    }
+
+    private func safeBool(on object: AnyObject?, key: String) -> Bool? {
+        guard let object, object.responds(to: NSSelectorFromString(key)) else { return nil }
+        return (object.value(forKey: key) as? NSNumber)?.boolValue
+    }
+
+    private func safeURIString(on object: AnyObject?, key: String) -> String? {
+        guard let object, object.responds(to: NSSelectorFromString(key)) else { return nil }
+        let raw = object.value(forKey: key)
+        if let url = raw as? URL {
+            let s = url.absoluteString
+            return s.isEmpty ? nil : s
+        }
+        if let str = raw as? String, !str.isEmpty {
+            return str
+        }
+        return nil
+    }
+
+    private func resolveArtworkURLString(from trackObj: AnyObject, metadata: [String: Any]?) -> String? {
+        for key in ["spt_coverArtURLXLarge", "spt_coverArtURLLarge", "spt_coverArtURL", "imageURL"] {
+            if let resolved = normalizeSpotifyImageURL(safeURIString(on: trackObj, key: key)) {
+                return resolved
+            }
+        }
+        if let metadata {
+            for key in ["image_xlarge_url", "image_large_url", "image_url", "image_small_url"] {
+                if let raw = metadata[key] as? String,
+                   let resolved = normalizeSpotifyImageURL(raw) {
+                    return resolved
+                }
+            }
+        }
+        return nil
+    }
+
+    private func normalizeSpotifyImageURL(_ raw: String?) -> String? {
+        guard let raw, !raw.isEmpty else { return nil }
+        if raw.hasPrefix("http://") || raw.hasPrefix("https://") {
+            return raw
+        }
+        if raw.hasPrefix("spotify:image:") {
+            let imageId = String(raw.dropFirst("spotify:image:".count))
+            guard !imageId.isEmpty else { return nil }
+            return "https://i.scdn.co/image/\(imageId)"
+        }
+        return nil
+    }
+
+    private func extractUpcomingTracks(from rawFuture: Any?) -> [KaraokeUpcomingTrackSnapshot]? {
+        guard let array = rawFuture as? [AnyObject] else { return nil }
+        var result: [KaraokeUpcomingTrackSnapshot] = []
+        result.reserveCapacity(min(12, array.count))
+        for item in array.prefix(12) {
+            let meta = extractTrackMetadata(from: item)
+            guard !meta.title.isEmpty else { continue }
+            let uri = safeURIString(on: item, key: "URI") ?? ""
+            let tid: String? = uri.hasPrefix("spotify:track:")
+                ? String(uri.dropFirst("spotify:track:".count))
+                : nil
+            result.append(KaraokeUpcomingTrackSnapshot(
+                trackId: tid,
+                trackURI: uri,
+                title: meta.title,
+                artist: meta.artist,
+                artworkURL: meta.artworkURL
+            ))
+        }
+        return result
+    }
+
+    private func extractTrackMetadata(from trackObj: AnyObject?) -> ExtractedTrackMetadata {
+        guard let trackObj else { return ExtractedTrackMetadata() }
+        var out = ExtractedTrackMetadata()
+        var metadataDict: [String: Any]?
 
         if trackObj.responds(to: NSSelectorFromString("metadata")),
            let meta = trackObj.value(forKey: "metadata") as? [String: Any] {
-            if let t = meta["title"] as? String { title = t }
-            if let a = meta["artist_name"] as? String { artist = a }
-            if let al = meta["album_title"] as? String { album = al }
+            metadataDict = meta
+            if let t = meta["title"] as? String { out.title = t }
+            if let a = meta["artist_name"] as? String { out.artist = a }
+            if let al = meta["album_title"] as? String { out.album = al }
+            if let albumUri = meta["album_uri"] as? String, !albumUri.isEmpty { out.albumURI = albumUri }
+            if let artistUri = meta["artist_uri"] as? String, !artistUri.isEmpty { out.artistURI = artistUri }
+            if let explicitStr = meta["is_explicit"] as? String {
+                out.isExplicit = (explicitStr == "true" || explicitStr == "1")
+            }
         }
-        if title.isEmpty, trackObj.responds(to: NSSelectorFromString("trackTitle")),
+        if out.title.isEmpty, trackObj.responds(to: NSSelectorFromString("trackTitle")),
            let t = trackObj.value(forKey: "trackTitle") as? String {
-            title = t
+            out.title = t
         }
-        if artist.isEmpty, trackObj.responds(to: NSSelectorFromString("artistTitle")),
+        if out.artist.isEmpty, trackObj.responds(to: NSSelectorFromString("artistTitle")),
            let a = trackObj.value(forKey: "artistTitle") as? String {
-            artist = a
+            out.artist = a
         }
-        if artist.isEmpty, trackObj.responds(to: NSSelectorFromString("artistName")),
+        if out.artist.isEmpty, trackObj.responds(to: NSSelectorFromString("artistName")),
            let a = trackObj.value(forKey: "artistName") as? String {
-            artist = a
+            out.artist = a
         }
-        return (title, artist, album)
+        if out.album.isEmpty, trackObj.responds(to: NSSelectorFromString("albumTitle")),
+           let al = trackObj.value(forKey: "albumTitle") as? String {
+            out.album = al
+        }
+        if out.albumURI == nil {
+            out.albumURI = safeURIString(on: trackObj, key: "albumURI")
+        }
+        if out.artistURI == nil {
+            out.artistURI = safeURIString(on: trackObj, key: "artistURI")
+        }
+        out.saveTrackURI = safeURIString(on: trackObj, key: "spt_saveTrackURI")
+        out.artworkURL = resolveArtworkURLString(from: trackObj, metadata: metadataDict)
+        if !out.isExplicit, let exp = safeBool(on: trackObj, key: "spt_isExplicit") {
+            out.isExplicit = exp
+        }
+        let isPod = safeBool(on: trackObj, key: "isPodcast") ?? false
+        let isAudio = safeBool(on: trackObj, key: "isAudiobook") ?? false
+        out.isPodcast = isPod || isAudio
+        let isMV = safeBool(on: trackObj, key: "isMusicVideo") ?? false
+        let isVid = safeBool(on: trackObj, key: "spt_isVideo") ?? false
+        out.isMusicVideo = isMV || isVid
+        return out
     }
 
     private func uptimeSec() -> TimeInterval {

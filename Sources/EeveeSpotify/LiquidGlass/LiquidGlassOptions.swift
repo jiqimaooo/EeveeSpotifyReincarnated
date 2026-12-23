@@ -95,7 +95,13 @@ struct NowPlayingBarOptions: Codable, Equatable {
 struct PlayerOptions: Codable, Equatable {
     var backdrop = true
     var glassLyricsCard = true
+    var appleMusicPlayer: Bool?
     var hidden: [PlayerPart]?
+
+    var useAppleMusicPlayer: Bool {
+        get { appleMusicPlayer != false }
+        set { appleMusicPlayer = newValue ? nil : false }
+    }
 
     var hiddenParts: [PlayerPart] {
         get { hidden ?? [] }

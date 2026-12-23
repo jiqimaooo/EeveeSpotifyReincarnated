@@ -7,20 +7,35 @@ final class AppleMusicAlbumArtProvider {
     private static var cachedTrackId: String?
     private static var cachedImage: UIImage?
     private static var cachedColors: [UIColor] = []
+    private static let remoteCache: NSCache<NSString, UIImage> = {
+        let cache = NSCache<NSString, UIImage>()
+        cache.countLimit = 16
+        return cache
+    }()
 
     private var currentTrackId: String?
     private var lastArtworkSignature: UInt64 = 0
     private var retryGeneration: UInt64 = 0
     private var observers: [NSObjectProtocol] = []
+    private var activeURLTask: URLSessionDataTask?
 
     var onArtworkUpdated: ((UIImage?, [UIColor]) -> Void)?
 
     /// Synchronously resolves the current track's artwork from cache or MPNowPlayingInfoCenter
     /// so frame 0 of presentation already renders the real album colors instead of a purple fallback.
     static func immediateArtworkForCurrentTrack() -> (image: UIImage, colors: [UIColor])? {
-        let trackId = KaraokePlaybackTracker.shared.currentTrackId()
+        let snap = KaraokePlaybackTracker.shared.snapshot()
+        let trackId = snap.trackId
         if let trackId, trackId == cachedTrackId, let image = cachedImage {
             return (image, cachedColors)
+        }
+        if let urlStr = snap.artworkURL,
+           let cachedRemote = remoteCache.object(forKey: urlStr as NSString) {
+            let colors = AlbumArtColorExtractor.dominantColors(from: cachedRemote, count: 4)
+            cachedTrackId = trackId
+            cachedImage = cachedRemote
+            cachedColors = colors
+            return (cachedRemote, colors)
         }
         guard let image = AlbumArtLocator.currentAlbumArt() else { return nil }
         let colors = AlbumArtColorExtractor.dominantColors(from: image, count: 4)
@@ -48,6 +63,7 @@ final class AppleMusicAlbumArtProvider {
     }
 
     deinit {
+        activeURLTask?.cancel()
         for observer in observers {
             NotificationCenter.default.removeObserver(observer)
         }
@@ -75,7 +91,48 @@ final class AppleMusicAlbumArtProvider {
         let generation = retryGeneration
         let expectDifferentImage = changed && !force && lastArtworkSignature != 0
 
+        activeURLTask?.cancel()
+        activeURLTask = nil
+
+        if let artworkURLString = KaraokePlaybackTracker.shared.snapshot().artworkURL {
+            fetchHighResArtwork(urlString: artworkURLString, trackId: trackId, generation: generation)
+        }
         attemptLoad(generation: generation, attempt: 0, expectDifferentImage: expectDifferentImage)
+    }
+
+    private func fetchHighResArtwork(urlString: String, trackId: String?, generation: UInt64) {
+        if let cached = Self.remoteCache.object(forKey: urlString as NSString) {
+            DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+                let signature = Self.quickImageSignature(cached)
+                let colors = AlbumArtColorExtractor.dominantColors(from: cached, count: 4)
+                DispatchQueue.main.async {
+                    guard let self, generation == self.retryGeneration else { return }
+                    self.lastArtworkSignature = signature
+                    Self.cachedTrackId = trackId
+                    Self.cachedImage = cached
+                    Self.cachedColors = colors
+                    self.onArtworkUpdated?(cached, colors)
+                }
+            }
+            return
+        }
+        guard let url = URL(string: urlString) else { return }
+        let task = URLSession.shared.dataTask(with: url) { [weak self] data, _, _ in
+            guard let data, let image = UIImage(data: data) else { return }
+            Self.remoteCache.setObject(image, forKey: urlString as NSString)
+            let signature = Self.quickImageSignature(image)
+            let colors = AlbumArtColorExtractor.dominantColors(from: image, count: 4)
+            DispatchQueue.main.async {
+                guard let self, generation == self.retryGeneration else { return }
+                self.lastArtworkSignature = signature
+                Self.cachedTrackId = trackId
+                Self.cachedImage = image
+                Self.cachedColors = colors
+                self.onArtworkUpdated?(image, colors)
+            }
+        }
+        activeURLTask = task
+        task.resume()
     }
 
     private func attemptLoad(generation: UInt64, attempt: Int, expectDifferentImage: Bool) {

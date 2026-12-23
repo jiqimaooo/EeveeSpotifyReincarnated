@@ -99,6 +99,7 @@ for main_swift in Tests/*/main.swift; do
                 "Sources/EeveeSpotify/Karaoke/Engine/AppleMusicSpringSolver.swift"
                 "Sources/EeveeSpotify/Karaoke/Engine/AppleMusicLyricsTranslator.swift"
                 "Sources/EeveeSpotify/Karaoke/KaraokeAudioLatencyMonitor.swift"
+                "Sources/EeveeSpotify/Player/AppleMusicPlayerState.swift"
             )
             ;;
     esac

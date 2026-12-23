@@ -6,11 +6,12 @@ import UIKit
 /// - 120Hz CADisplayLink spring-cascade syllable lyrics canvas (tap-to-seek, drag-to-browse)
 /// - Minimal centered top grabber pill only (swipe down or tap grabber to dismiss cleanly without flash)
 final class AppleMusicLyricsViewController: UIViewController {
-    private let backgroundView = AppleMusicFluidBackgroundView()
+    private let backgroundView: AppleMusicFluidBackgroundView?
     private let canvasView = AppleMusicLyricsCanvasView()
     private let topDismissArea = UIView()
     private let grabberView = UIView()
     private let loadingIndicator = UIActivityIndicatorView(style: .medium)
+    private let emptyStateLabel = UILabel()
 
     private let translateButtonContainer = UIView()
     private let translateGlassView = UIVisualEffectView(effect: nil)
@@ -21,7 +22,7 @@ final class AppleMusicLyricsViewController: UIViewController {
     private let translateFeedback = UIImpactFeedbackGenerator(style: .light)
     private var lastAppliedButtonActiveState: Bool?
 
-    private let albumArtProvider = AppleMusicAlbumArtProvider()
+    private let albumArtProvider: AppleMusicAlbumArtProvider?
 
     private var currentTrackId: String?
     private var currentLyrics: KaraokeLyricsDto?
@@ -40,21 +41,47 @@ final class AppleMusicLyricsViewController: UIViewController {
     private var isDismissing = false
     private var hasAppeared = false
     private var pendingAutoDismiss = false
+    private var isExternalCanvasActive = true
 
     private let onDismissCallback: (Bool) -> Void
     private let onFallbackToNative: (() -> Void)?
     private let isEmbeddedInNative: Bool
+    private let usesSharedBackdrop: Bool
+
+    /// Custom vertical insets used when embedded inside `AppleMusicPlayerContainerViewController`
+    /// so the lyrics canvas and translate pill sit cleanly between the shared header and footer.
+    var customTopInset: CGFloat = 0 {
+        didSet {
+            if customTopInset != oldValue, isViewLoaded {
+                view.setNeedsLayout()
+            }
+        }
+    }
+
+    var customBottomInset: CGFloat = 0 {
+        didSet {
+            if customBottomInset != oldValue, isViewLoaded {
+                view.setNeedsLayout()
+            }
+        }
+    }
+
+    var onLyricsAvailabilityChanged: ((Bool) -> Void)?
 
     init(
         trackId: String?,
         lyrics: KaraokeLyricsDto?,
         isEmbeddedInNative: Bool = false,
+        usesSharedBackdrop: Bool = false,
         onDismiss: @escaping (Bool) -> Void,
         onFallbackToNative: (() -> Void)? = nil
     ) {
         self.currentTrackId = trackId
         self.currentLyrics = lyrics
         self.isEmbeddedInNative = isEmbeddedInNative
+        self.usesSharedBackdrop = usesSharedBackdrop
+        self.backgroundView = usesSharedBackdrop ? nil : AppleMusicFluidBackgroundView()
+        self.albumArtProvider = usesSharedBackdrop ? nil : AppleMusicAlbumArtProvider()
         self.onDismissCallback = onDismiss
         self.onFallbackToNative = onFallbackToNative
         super.init(nibName: nil, bundle: nil)
@@ -80,31 +107,60 @@ final class AppleMusicLyricsViewController: UIViewController {
         view.backgroundColor = .clear
         setupHierarchy()
         wireCallbacks()
-        setupPullToDismiss()
+        if !usesSharedBackdrop {
+            setupPullToDismiss()
+        }
         installObservers()
 
-        backgroundView.setBackgroundStyle(options.backgroundStyle)
-        var seededInitialArt = false
-        if let immediate = AppleMusicAlbumArtProvider.immediateArtworkForCurrentTrack() {
-            backgroundView.setInitialArtwork(immediate.image, dominantColors: immediate.colors)
-            seededInitialArt = true
+        if let backgroundView {
+            backgroundView.setBackgroundStyle(options.backgroundStyle)
+            var seededInitialArt = false
+            if let immediate = AppleMusicAlbumArtProvider.immediateArtworkForCurrentTrack() {
+                backgroundView.setInitialArtwork(immediate.image, dominantColors: immediate.colors)
+                seededInitialArt = true
+            }
+            albumArtProvider?.start(skipInitialLoadIfAlreadySeeded: seededInitialArt)
         }
         applyLyrics(currentLyrics)
         refreshPlaybackState()
-        albumArtProvider.start(skipInitialLoadIfAlreadySeeded: seededInitialArt)
+    }
+
+    /// Toggles the 120Hz lyrics display link when embedded inside the unified player container
+    /// so returning to Now Playing mode incurs zero extra CADisplayLink work.
+    func setCanvasActive(_ active: Bool) {
+        isExternalCanvasActive = active
+        guard isViewLoaded else { return }
+        if active {
+            options = UserDefaults.karaokeOptions
+            isTranslationEnabled = options.showTranslation
+            canvasView.setOptions(options, showPronunciation: false)
+            updateTranslateButtonAppearance()
+            view.layoutIfNeeded()
+            canvasView.updateViewportBoundsChanged(snap: true)
+            canvasView.startDisplayLink()
+            syncTrackAndLyricsIfNeeded()
+            if canShowTranslateControl {
+                presentTranslateButtonTemporarily(duration: 3.2)
+            }
+        } else {
+            canvasView.stopDisplayLink()
+            setTranslateButtonVisible(false, animated: false)
+        }
     }
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         options = UserDefaults.karaokeOptions
         isTranslationEnabled = options.showTranslation
-        backgroundView.setBackgroundStyle(options.backgroundStyle)
+        backgroundView?.setBackgroundStyle(options.backgroundStyle)
         canvasView.setOptions(options, showPronunciation: false)
         updateTranslateButtonAppearance()
-        backgroundView.setActive(true)
+        backgroundView?.setActive(true)
         // Lay out immediately before the presentation transition starts so frame 0 has exact line spacing.
         view.layoutIfNeeded()
-        canvasView.startDisplayLink()
+        if !usesSharedBackdrop || isExternalCanvasActive {
+            canvasView.startDisplayLink()
+        }
         syncTrackAndLyricsIfNeeded()
         refreshPlaybackState()
     }
@@ -112,7 +168,7 @@ final class AppleMusicLyricsViewController: UIViewController {
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         hasAppeared = true
-        if pendingAutoDismiss {
+        if pendingAutoDismiss && !usesSharedBackdrop {
             pendingAutoDismiss = false
             dismissSelf(animated: true)
         }
@@ -121,13 +177,13 @@ final class AppleMusicLyricsViewController: UIViewController {
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
         hasAppeared = false
-        backgroundView.setActive(false)
+        backgroundView?.setActive(false)
         canvasView.stopDisplayLink()
     }
 
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
-        if isBeingDismissed || presentingViewController == nil {
+        if !usesSharedBackdrop && (isBeingDismissed || presentingViewController == nil) {
             stopTimersAndObservers()
             KaraokeOverlayPresenter.clearIfActive(self)
         }
@@ -138,41 +194,53 @@ final class AppleMusicLyricsViewController: UIViewController {
         // Never overwrite frames while interactively sliding the view off-screen.
         guard !isDismissing, view.transform == .identity else { return }
 
-        backgroundView.frame = view.bounds
+        backgroundView?.frame = view.bounds
 
         let safeTop = view.safeAreaInsets.top
         let safeBottom = view.safeAreaInsets.bottom
 
-        // Generous invisible swipe-down strip at the top; visually only a slim subtle grabber pill.
-        let topBarH: CGFloat = 34
-        topDismissArea.frame = CGRect(x: 0, y: safeTop, width: view.bounds.width, height: topBarH + 20)
+        let canvasTop: CGFloat
+        let canvasBottom: CGFloat
+        let btnBottomMargin: CGFloat
 
-        let grabberW: CGFloat = 38
-        let grabberH: CGFloat = 5
-        grabberView.frame = CGRect(
-            x: (view.bounds.width - grabberW) * 0.5,
-            y: 8,
-            width: grabberW,
-            height: grabberH
-        )
+        if usesSharedBackdrop {
+            canvasTop = customTopInset
+            canvasBottom = view.bounds.height - customBottomInset
+            btnBottomMargin = customBottomInset + 10
+        } else {
+            // Generous invisible swipe-down strip at the top; visually only a slim subtle grabber pill.
+            let topBarH: CGFloat = 34
+            topDismissArea.frame = CGRect(x: 0, y: safeTop, width: view.bounds.width, height: topBarH + 20)
 
-        let canvasTop = safeTop + topBarH
-        let canvasBottom = view.bounds.height - max(10, safeBottom)
+            let grabberW: CGFloat = 38
+            let grabberH: CGFloat = 5
+            grabberView.frame = CGRect(
+                x: (view.bounds.width - grabberW) * 0.5,
+                y: 8,
+                width: grabberW,
+                height: grabberH
+            )
+            canvasTop = safeTop + topBarH
+            canvasBottom = view.bounds.height - max(10, safeBottom)
+            btnBottomMargin = max(20, safeBottom + 12)
+        }
+
         canvasView.frame = CGRect(
             x: 0,
             y: canvasTop,
             width: view.bounds.width,
-            height: max(160, canvasBottom - canvasTop)
+            height: max(120, canvasBottom - canvasTop)
         )
         canvasView.updateViewportBoundsChanged(snap: !hasAppeared)
 
-        loadingIndicator.center = CGPoint(x: view.bounds.midX, y: view.bounds.midY)
+        let centerPt = CGPoint(x: view.bounds.midX, y: canvasView.frame.midY)
+        loadingIndicator.center = centerPt
+        emptyStateLabel.frame = CGRect(x: 32, y: centerPt.y - 28, width: max(0, view.bounds.width - 64), height: 56)
 
         let btnSize: CGFloat = 44
         let trailingMargin: CGFloat = 20
-        let bottomMargin: CGFloat = max(20, safeBottom + 12)
         let btnX = view.bounds.width - trailingMargin - btnSize
-        let btnY = view.bounds.height - bottomMargin - btnSize
+        let btnY = view.bounds.height - btnBottomMargin - btnSize
 
         let savedTransform = translateButtonContainer.transform
         translateButtonContainer.transform = .identity
@@ -193,19 +261,31 @@ final class AppleMusicLyricsViewController: UIViewController {
     // MARK: - Setup
 
     private func setupHierarchy() {
-        view.addSubview(backgroundView)
+        if let backgroundView {
+            view.addSubview(backgroundView)
+        }
         view.addSubview(canvasView)
 
-        topDismissArea.backgroundColor = .clear
-        view.addSubview(topDismissArea)
+        if !usesSharedBackdrop {
+            topDismissArea.backgroundColor = .clear
+            view.addSubview(topDismissArea)
 
-        grabberView.backgroundColor = UIColor.white.withAlphaComponent(0.30)
-        grabberView.layer.cornerRadius = 2.5
-        topDismissArea.addSubview(grabberView)
+            grabberView.backgroundColor = UIColor.white.withAlphaComponent(0.30)
+            grabberView.layer.cornerRadius = 2.5
+            topDismissArea.addSubview(grabberView)
+        }
 
         loadingIndicator.color = UIColor.white.withAlphaComponent(0.75)
         loadingIndicator.hidesWhenStopped = true
         view.addSubview(loadingIndicator)
+
+        emptyStateLabel.font = .systemFont(ofSize: 17, weight: .semibold)
+        emptyStateLabel.textColor = UIColor.white.withAlphaComponent(0.55)
+        emptyStateLabel.textAlignment = .center
+        emptyStateLabel.numberOfLines = 2
+        emptyStateLabel.text = "player_lyrics_unavailable".localized
+        emptyStateLabel.isHidden = true
+        view.addSubview(emptyStateLabel)
 
         setupTranslateControls()
     }
@@ -291,8 +371,8 @@ final class AppleMusicLyricsViewController: UIViewController {
     }
 
     private func wireCallbacks() {
-        albumArtProvider.onArtworkUpdated = { [weak self] image, colors in
-            self?.backgroundView.updateArtwork(image, dominantColors: colors)
+        albumArtProvider?.onArtworkUpdated = { [weak self] image, colors in
+            self?.backgroundView?.updateArtwork(image, dominantColors: colors)
         }
 
         canvasView.onSeekToMs = { ms in
@@ -399,7 +479,7 @@ final class AppleMusicLyricsViewController: UIViewController {
     }
 
     private func refreshPlaybackState() {
-        backgroundView.setPlaying(KaraokePlaybackTracker.shared.isPlaying())
+        backgroundView?.setPlaying(KaraokePlaybackTracker.shared.isPlaying())
         retryTranslationIfMetadataArrived()
     }
 
@@ -411,12 +491,16 @@ final class AppleMusicLyricsViewController: UIViewController {
             missingLyricsRetries = 0
             retryWorkItem?.cancel()
             retryWorkItem = nil
-            albumArtProvider.refreshIfTrackChanged(force: false)
+            albumArtProvider?.refreshIfTrackChanged(force: false)
         }
 
         guard let liveTrackId else {
             applyLyrics(nil)
-            if isEmbeddedInNative {
+            if usesSharedBackdrop {
+                loadingIndicator.stopAnimating()
+                emptyStateLabel.isHidden = false
+                onLyricsAvailabilityChanged?(false)
+            } else if isEmbeddedInNative {
                 onFallbackToNative?()
             } else if hasAppeared {
                 dismissSelf(animated: true)
@@ -438,6 +522,7 @@ final class AppleMusicLyricsViewController: UIViewController {
 
         if trackChanged || currentLyrics == nil {
             applyLyrics(nil)
+            emptyStateLabel.isHidden = true
             loadingIndicator.startAnimating()
             prefetchLyricsIfNeeded(trackId: liveTrackId)
             scheduleMissingLyricsRetry(trackId: liveTrackId)
@@ -448,7 +533,10 @@ final class AppleMusicLyricsViewController: UIViewController {
         retryWorkItem?.cancel()
         guard missingLyricsRetries < 4 else {
             loadingIndicator.stopAnimating()
-            if isEmbeddedInNative {
+            if usesSharedBackdrop {
+                emptyStateLabel.isHidden = false
+                onLyricsAvailabilityChanged?(false)
+            } else if isEmbeddedInNative {
                 onFallbackToNative?()
             } else {
                 dismissSelf(animated: true)
@@ -477,6 +565,8 @@ final class AppleMusicLyricsViewController: UIViewController {
 
         if lyrics != nil {
             loadingIndicator.stopAnimating()
+            emptyStateLabel.isHidden = true
+            onLyricsAvailabilityChanged?(true)
         }
         canvasView.setOptions(options, showPronunciation: false)
         canvasView.setLyrics(lyrics)

@@ -67,6 +67,81 @@ BOOL EeveeInvokeSkipEsperanto(id target, BOOL nextTrack) {
     return YES;
 }
 
+BOOL EeveeInvokeSetPausedEsperanto(id target, BOOL paused) {
+    if (!target) return NO;
+    // Verified on Spotify 9.2.6: SPTEsperantoPlayer exports pause: and resume: (@24@0:8@16).
+    SEL sel = NSSelectorFromString(paused ? @"pause:" : @"resume:");
+    if (![target respondsToSelector:sel]) return NO;
+    typedef id (*PauseFn)(id, SEL, id);
+    PauseFn fn = (PauseFn)objc_msgSend;
+    (void)fn(target, sel, nil);
+    return YES;
+}
+
+BOOL EeveeInvokeSetShufflingEsperanto(id target, BOOL shuffling) {
+    if (!target) return NO;
+    // Verified on Spotify 9.2.6: -[SPTEsperantoPlayer setShufflingContext:] (@20@0:8B16).
+    SEL sel = NSSelectorFromString(@"setShufflingContext:");
+    if (![target respondsToSelector:sel]) return NO;
+    typedef id (*ShuffleFn)(id, SEL, BOOL);
+    ShuffleFn fn = (ShuffleFn)objc_msgSend;
+    (void)fn(target, sel, shuffling);
+    return YES;
+}
+
+BOOL EeveeInvokeSetRepeatEsperanto(id target, NSInteger repeatMode) {
+    if (!target) return NO;
+    // repeatMode: 0 = off, 1 = context, 2 = track
+    BOOL repeatContext = (repeatMode == 1 || repeatMode == 2);
+    BOOL repeatTrack = (repeatMode == 2);
+
+    // Prefer an atomic setOptions: call on a copied SPTPlayerOptions when available.
+    SEL stateSel = NSSelectorFromString(@"state");
+    SEL setOptionsSel = NSSelectorFromString(@"setOptions:");
+    if ([target respondsToSelector:stateSel] && [target respondsToSelector:setOptionsSel]) {
+        typedef id (*StateFn)(id, SEL);
+        id state = ((StateFn)objc_msgSend)(target, stateSel);
+        SEL optionsSel = NSSelectorFromString(@"options");
+        if (state && [state respondsToSelector:optionsSel]) {
+            id currentOptions = ((StateFn)objc_msgSend)(state, optionsSel);
+            if (currentOptions && [currentOptions conformsToProtocol:@protocol(NSCopying)]) {
+                id updatedOptions = [currentOptions copy];
+                SEL setRepCtxSel = NSSelectorFromString(@"setRepeatingContext:");
+                SEL setRepTrkSel = NSSelectorFromString(@"setRepeatingTrack:");
+                if ([updatedOptions respondsToSelector:setRepCtxSel] &&
+                    [updatedOptions respondsToSelector:setRepTrkSel]) {
+                    typedef void (*SetBoolFn)(id, SEL, BOOL);
+                    ((SetBoolFn)objc_msgSend)(updatedOptions, setRepCtxSel, repeatContext);
+                    ((SetBoolFn)objc_msgSend)(updatedOptions, setRepTrkSel, repeatTrack);
+                    typedef id (*SetOptionsFn)(id, SEL, id);
+                    (void)((SetOptionsFn)objc_msgSend)(target, setOptionsSel, updatedOptions);
+                    return YES;
+                }
+            }
+        }
+    }
+
+    // Fallback: direct Esperanto setters (@20@0:8B16).
+    SEL ctxSel = NSSelectorFromString(@"setRepeatingContext:");
+    SEL trkSel = NSSelectorFromString(@"setRepeatingTrack:");
+    if (![target respondsToSelector:ctxSel] && ![target respondsToSelector:trkSel]) {
+        return NO;
+    }
+    typedef id (*RepeatFn)(id, SEL, BOOL);
+    RepeatFn fn = (RepeatFn)objc_msgSend;
+    if (repeatMode == 2) {
+        if ([target respondsToSelector:ctxSel]) (void)fn(target, ctxSel, YES);
+        if ([target respondsToSelector:trkSel]) (void)fn(target, trkSel, YES);
+    } else if (repeatMode == 1) {
+        if ([target respondsToSelector:trkSel]) (void)fn(target, trkSel, NO);
+        if ([target respondsToSelector:ctxSel]) (void)fn(target, ctxSel, YES);
+    } else {
+        if ([target respondsToSelector:trkSel]) (void)fn(target, trkSel, NO);
+        if ([target respondsToSelector:ctxSel]) (void)fn(target, ctxSel, NO);
+    }
+    return YES;
+}
+
 BOOL EeveeSetMainInfoValue(NSString *key, id value) {
     @try {
         id info = (__bridge id)CFBundleGetInfoDictionary(CFBundleGetMainBundle());

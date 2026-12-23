@@ -25,6 +25,14 @@ final class KaraokeOverlayPresenter {
             writeDebugLog("[Karaoke] present() skipped: requires iOS 15+")
             return
         }
+
+        // Route into the unified single-backdrop player when enabled and not already inside Spotify's native NPV.
+        if AppleMusicPlayerPresenter.shouldInterceptNowPlayingForCurrentTrack(),
+           !isInsideNativeNowPlaying(host: resolvePresenterHost(preferred: hostOverride)) {
+            AppleMusicPlayerPresenter.present(initialMode: .lyrics, from: hostOverride)
+            return
+        }
+
         guard let host = resolvePresenterHost(preferred: hostOverride),
               !host.isBeingPresented,
               !host.isBeingDismissed,
@@ -61,6 +69,21 @@ final class KaraokeOverlayPresenter {
         guard UserDefaults.karaokeOptions.enabled, UserDefaults.lyricsSource.supportsCustomLyricsView else { return false }
         guard let trackId = KaraokePlaybackTracker.shared.currentTrackId() else { return false }
         return KaraokeLyricsStore.shared.lyrics(forTrackId: trackId) != nil
+    }
+
+    private static func isInsideNativeNowPlaying(host: UIViewController?) -> Bool {
+        guard let host else { return false }
+        let name = NSStringFromClass(type(of: host))
+        if name.contains("NowPlaying_") && !name.contains("NowPlaying_BarImpl") {
+            return true
+        }
+        for child in host.children {
+            let childName = NSStringFromClass(type(of: child))
+            if childName.contains("NowPlaying_") && !childName.contains("NowPlaying_BarImpl") {
+                return true
+            }
+        }
+        return false
     }
 
     private static func resolvePresenterHost(preferred: UIViewController?) -> UIViewController? {

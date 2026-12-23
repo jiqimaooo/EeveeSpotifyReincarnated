@@ -135,7 +135,11 @@ final class AppleMusicFluidBackgroundView: UIView {
     }
 
     func setDimmed(_ dimmed: Bool) {
-        renderer?.setDimmed(dimmed)
+        renderer?.setDimAmount(dimmed ? 0.14 : 0.0)
+    }
+
+    func setDimAmount(_ amount: Float) {
+        renderer?.setDimAmount(amount)
     }
 
     func setActive(_ active: Bool) {
@@ -364,9 +368,9 @@ final class AppleMusicFluidBackgroundView: UIView {
             stateLock.unlock()
         }
 
-        func setDimmed(_ dimmed: Bool) {
+        func setDimAmount(_ amount: Float) {
             stateLock.lock()
-            targetDim = dimmed ? 0.14 : 0.0
+            targetDim = max(0.0, min(0.45, amount))
             stateLock.unlock()
         }
 

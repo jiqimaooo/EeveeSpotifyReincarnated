@@ -1,0 +1,177 @@
+import EeveeSpotifyC
+import Foundation
+import ObjectiveC.runtime
+import Orion
+import UIKit
+
+struct AppleMusicPlayerBarTapGroup: HookGroup {}
+struct AppleMusicPlayerPanGroup: HookGroup {}
+struct AppleMusicPlayerManagerGroup: HookGroup {}
+struct AppleMusicPlayerLinkCaptureGroup: HookGroup {}
+
+private func isPureNowPlayingURI(_ uri: NSURL?) -> Bool {
+    guard let raw = uri?.absoluteString?.lowercased(), !raw.isEmpty else { return false }
+    // Intercept only the root Now Playing route; preserve sub-routes like spotify:now-playing:queue.
+    return raw == "spotify:now-playing" || raw.hasPrefix("spotify:now-playing?")
+}
+
+@available(iOS 15.0, *)
+private func presentUnifiedPlayerOnMain(from host: UIViewController? = nil) {
+    if Thread.isMainThread {
+        AppleMusicPlayerPresenter.present(initialMode: .nowPlaying, from: host)
+    } else {
+        DispatchQueue.main.async {
+            AppleMusicPlayerPresenter.present(initialMode: .nowPlaying, from: host)
+        }
+    }
+}
+
+/// Primary tap gate: intercepts tapping the mini Now Playing bar on Spotify 9.2.6+
+/// and opens the unified Apple Music-style player directly with zero native flash.
+class AppleMusicNowPlayingBarTapHook: ClassHook<UIViewController> {
+    typealias Group = AppleMusicPlayerBarTapGroup
+    static let targetName = "_TtC18NowPlaying_BarImpl27NowPlayingBarViewController"
+
+    func didPerformTap() {
+        if #available(iOS 15.0, *),
+           AppleMusicPlayerPresenter.shouldInterceptNowPlayingForCurrentTrack() {
+            if #available(iOS 26.0, *), GlassDockCollapse.isCollapsed {
+                GlassDockCollapse.setCollapsed(false, animated: false)
+            }
+            presentUnifiedPlayerOnMain()
+            return
+        }
+        orig.didPerformTap()
+    }
+}
+
+/// Swipe-up gate: intercepts dragging up on the mini Now Playing bar so it launches
+/// the unified Apple Music player cleanly instead of starting Spotify's native sheet transition.
+class AppleMusicCompactPresentPanHook: ClassHook<NSObject> {
+    typealias Group = AppleMusicPlayerPanGroup
+    static let targetName = "_TtC19MainUI_TabBarUIImpl25CompactGestureCoordinator"
+
+    func handlePresentPan(_ recognizer: UIPanGestureRecognizer) {
+        if #available(iOS 15.0, *),
+           AppleMusicPlayerPresenter.shouldInterceptNowPlayingForCurrentTrack() {
+            if recognizer.state == .began || recognizer.state == .changed {
+                let velocityY = recognizer.velocity(in: recognizer.view).y
+                let translationY = recognizer.translation(in: recognizer.view).y
+                if recognizer.state == .began || velocityY < -120 || translationY < -14 {
+                    if #available(iOS 26.0, *), GlassDockCollapse.isCollapsed {
+                        GlassDockCollapse.setCollapsed(false, animated: false)
+                    }
+                    recognizer.isEnabled = false
+                    recognizer.isEnabled = true
+                    presentUnifiedPlayerOnMain()
+                }
+            }
+            return
+        }
+        orig.handlePresentPan(recognizer)
+    }
+}
+
+/// Captures Spotify's NowPlayingManagerImplementation for the native escape hatch and
+/// intercepts programmatic `setNowPlayingUIVisibleWithNavigationReason:completion:` calls.
+class AppleMusicNowPlayingManagerHook: ClassHook<NSObject> {
+    typealias Group = AppleMusicPlayerManagerGroup
+    static let targetName = "_TtC19NowPlaying_ViewImpl31NowPlayingManagerImplementation"
+
+    func setNowPlayingUIVisibleWithNavigationReason(_ reason: AnyObject?, completion: (() -> Void)?) {
+        if #available(iOS 15.0, *) {
+            AppleMusicPlayerPresenter.registerNowPlayingManager(target)
+            if AppleMusicPlayerPresenter.shouldInterceptNowPlayingForCurrentTrack() {
+                presentUnifiedPlayerOnMain()
+                completion?()
+                return
+            }
+        }
+        orig.setNowPlayingUIVisibleWithNavigationReason(reason, completion: completion)
+    }
+
+    func setExpandedUIVisibility(_ visibility: Int64, navigationReason reason: AnyObject?, completion: (() -> Void)?) {
+        if #available(iOS 15.0, *) {
+            AppleMusicPlayerPresenter.registerNowPlayingManager(target)
+        }
+        orig.setExpandedUIVisibility(visibility, navigationReason: reason, completion: completion)
+    }
+}
+
+/// Unconditionally captures Spotify's internal link dispatcher so the custom player can
+/// navigate to albums, artists, queue, and Spotify Connect even when Custom Tabs are off.
+class AppleMusicLinkDispatcherCaptureHook: ClassHook<NSObject> {
+    typealias Group = AppleMusicPlayerLinkCaptureGroup
+    static let targetName = "SPTLinkDispatcherImplementation"
+
+    func setMainUILoaded(_ loaded: Bool) {
+        orig.setMainUILoaded(loaded)
+        KaraokePlaybackController.shared.registerLinkDispatcher(target)
+    }
+
+    func navigateToURI(
+        _ uri: NSURL?,
+        options: Int64,
+        reason: AnyObject?,
+        completionHandler: AnyObject?,
+        resultHandler: AnyObject?
+    ) {
+        KaraokePlaybackController.shared.registerLinkDispatcher(target)
+        if #available(iOS 15.0, *),
+           isPureNowPlayingURI(uri),
+           AppleMusicPlayerPresenter.shouldInterceptNowPlayingForCurrentTrack() {
+            presentUnifiedPlayerOnMain()
+            return
+        }
+        orig.navigateToURI(uri, options: options, reason: reason, completionHandler: completionHandler, resultHandler: resultHandler)
+    }
+
+    func navigateToInternalURI(
+        _ uri: NSURL?,
+        options: Int64,
+        reason: AnyObject?,
+        resultHandler: AnyObject?
+    ) -> Bool {
+        KaraokePlaybackController.shared.registerLinkDispatcher(target)
+        if #available(iOS 15.0, *),
+           isPureNowPlayingURI(uri),
+           AppleMusicPlayerPresenter.shouldInterceptNowPlayingForCurrentTrack() {
+            presentUnifiedPlayerOnMain()
+            return true
+        }
+        return orig.navigateToInternalURI(uri, options: options, reason: reason, resultHandler: resultHandler)
+    }
+}
+
+func activateAppleMusicPlayer() {
+    guard #available(iOS 15.0, *) else { return }
+    let start = CFAbsoluteTimeGetCurrent()
+    EeveePixieInstallArtistFollow()
+
+    var active: [String] = []
+    if let cls = NSClassFromString(AppleMusicNowPlayingBarTapHook.targetName),
+       class_getInstanceMethod(cls, NSSelectorFromString("didPerformTap")) != nil {
+        AppleMusicPlayerBarTapGroup().activate()
+        active.append("bar-tap")
+    }
+    if let cls = NSClassFromString(AppleMusicCompactPresentPanHook.targetName),
+       class_getInstanceMethod(cls, NSSelectorFromString("handlePresentPan:")) != nil {
+        AppleMusicPlayerPanGroup().activate()
+        active.append("bar-pan")
+    }
+    if let cls = NSClassFromString(AppleMusicNowPlayingManagerHook.targetName),
+       class_getInstanceMethod(cls, NSSelectorFromString("setNowPlayingUIVisibleWithNavigationReason:completion:")) != nil,
+       class_getInstanceMethod(cls, NSSelectorFromString("setExpandedUIVisibility:navigationReason:completion:")) != nil {
+        AppleMusicPlayerManagerGroup().activate()
+        active.append("manager")
+    }
+    if NSClassFromString(AppleMusicLinkDispatcherCaptureHook.targetName) != nil {
+        AppleMusicPlayerLinkCaptureGroup().activate()
+        active.append("link-dispatcher")
+    }
+    eeveeLog(
+        "[EeveeSpotify][AppleMusicPlayer] Active: %@ (%.2f ms)",
+        active.isEmpty ? "none" : active.joined(separator: ", "),
+        (CFAbsoluteTimeGetCurrent() - start) * 1000
+    )
+}

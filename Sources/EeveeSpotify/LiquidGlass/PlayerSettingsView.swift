@@ -22,6 +22,14 @@ struct PlayerSettingsView: View {
         ("player_flag_play_next", "ios-feature-queue.is_play_next_context_menu_enabled"),
     ]
 
+    private var restartNeeded: Bool {
+        var current = options
+        var initial = launchOptions
+        current.appleMusicPlayer = nil
+        initial.appleMusicPlayer = nil
+        return current != initial || glass != LiquidGlass.launchOptions || extras != launchExtras
+    }
+
     private var isDefault: Bool {
         var base = PlayerOptions()
         base.hidden = options.hidden
@@ -39,6 +47,16 @@ struct PlayerSettingsView: View {
 
     var body: some View {
         List {
+            Section(footer: Text("player_apple_music_style_footer".localized)) {
+                SettingsToggle(
+                    title: "player_apple_music_style".localized,
+                    subtitle: "player_apple_music_style_subtitle".localized,
+                    icon: "play.square.stack.fill",
+                    color: Color(red: 0.98, green: 0.18, blue: 0.32),
+                    isOn: $options.useAppleMusicPlayer
+                )
+            }
+
             Section(header: Text("glass_style".localized)) {
                 SettingsToggle(title: "player_backdrop".localized, subtitle: "player_backdrop_subtitle".localized, icon: "photo.fill", color: .purple, isOn: $options.backdrop)
                 SettingsToggle(title: "player_glass_lyrics".localized, icon: "quote.bubble.fill", color: .pink, isOn: $options.glassLyricsCard)
@@ -81,7 +99,7 @@ struct PlayerSettingsView: View {
                 flagsVersion += 1
             }
 
-            if options != launchOptions || glass != LiquidGlass.launchOptions || extras != launchExtras {
+            if restartNeeded {
                 Section {
                     Button(action: exitApplication) {
                         Text("restart_now".localized).fontWeight(.semibold).frame(maxWidth: .infinity)

@@ -19,10 +19,28 @@
 - (id)subscribeCollectionStateForURL:(NSURL *)url completion:(void (^)(id state, NSError *error))completion;
 @end
 
+@protocol EeveePixieCollectionMutator <NSObject>
+- (void)addURL:(NSURL *)url showUIConfirmation:(BOOL)show completion:(void (^ _Nullable)(NSError * _Nullable error))completion;
+- (void)removeURL:(NSURL *)url showUIConfirmation:(BOOL)show completion:(void (^ _Nullable)(NSError * _Nullable error))completion;
+@end
+
 static __weak id sg_provider;
-// Guards sg_provider and keepProvider's `logged`; a lock of this file's own, so Spotify's threads binding rows
+static __weak id sg_platform;
+// Guards sg_provider, sg_platform and keepProvider's `logged`; a lock of this file's own, so Spotify's threads binding rows
 // never queue behind another file's.
 static os_unfair_lock sg_providerLock = OS_UNFAIR_LOCK_INIT;
+
+static void keepPlatform(id platform) {
+    if (!platform) return;
+    if (![platform respondsToSelector:@selector(addURL:showUIConfirmation:completion:)] ||
+        ![platform respondsToSelector:@selector(removeURL:showUIConfirmation:completion:)]) {
+        return;
+    }
+    if (platform == sg_platform) return;
+    os_unfair_lock_lock(&sg_providerLock);
+    sg_platform = platform;
+    os_unfair_lock_unlock(&sg_providerLock);
+}
 
 // Called from wherever Spotify reaches for its provider, any thread.
 static void keepProvider(id provider) {
@@ -43,14 +61,20 @@ static void keepProvider(id provider) {
     if (name) SGLog(@"redesign artist: collection state from %@", name);
 }
 
-static __weak id sg_platform;
+static id currentPlatform(void) {
+    os_unfair_lock_lock(&sg_providerLock);
+    id platform = sg_platform;
+    os_unfair_lock_unlock(&sg_providerLock);
+    return platform;
+}
 
 static id currentProvider(void) {
     os_unfair_lock_lock(&sg_providerLock);
     id provider = sg_provider;
+    id platform = sg_platform;
     os_unfair_lock_unlock(&sg_providerLock);
-    if (!provider && [sg_platform respondsToSelector:@selector(stateProvider)]) {
-        provider = [sg_platform performSelector:@selector(stateProvider)];
+    if (!provider && [platform respondsToSelector:@selector(stateProvider)]) {
+        provider = [platform performSelector:@selector(stateProvider)];
         keepProvider(provider);
     }
     return provider;
@@ -59,10 +83,11 @@ static id currentProvider(void) {
 %hook SPTCollectionPlatformImplementation
 - (id)initWithCosmosDataLoader:(id)loader isGatedEntityRelationsEnabled:(BOOL)gated {
     id platform = %orig;
-    sg_platform = platform;
+    keepPlatform(platform);
     return platform;
 }
 - (id)stateProvider {
+    keepPlatform(self);
     id provider = %orig;
     keepProvider(provider);
     return provider;
@@ -71,6 +96,7 @@ static id currentProvider(void) {
 
 %hook _TtC23Collection_PlatformImpl22CollectionPlatformImpl
 - (id)stateProvider {
+    keepPlatform(self);
     id provider = %orig;
     keepProvider(provider);
     return provider;
@@ -79,6 +105,7 @@ static id currentProvider(void) {
 
 %hook _TtC23Collection_PlatformImpl27CollectionPlatformMigration
 - (id)stateProvider {
+    keepPlatform(self);
     id provider = %orig;
     keepProvider(provider);
     return provider;
@@ -87,6 +114,7 @@ static id currentProvider(void) {
 
 %hook _TtC26AlignedCuration_CommonImpl21ACUCollectionPlatform
 - (id)stateProvider {
+    keepPlatform(self);
     id provider = %orig;
     keepProvider(provider);
     return provider;
@@ -239,4 +267,31 @@ NSInteger EeveePixieSavedState(UIView *page, NSString *uri, void (^changed)(void
     NSURL *url = uri.length ? [NSURL URLWithString:uri] : nil;
     BOOL saved = NO;
     return url && readSavedState(page, url, &kSavedWatchKey, &saved, changed) ? (saved ? 1 : 0) : -1;
+}
+
+BOOL EeveeCollectionCanMutateSavedState(void) {
+    return currentPlatform() != nil;
+}
+
+BOOL EeveeCollectionSetTrackSaved(NSString *uri, BOOL saved, void (^ _Nullable completion)(BOOL ok)) {
+    NSURL *url = uri.length ? [NSURL URLWithString:uri] : nil;
+    id<EeveePixieCollectionMutator> platform = currentPlatform();
+    if (!url || !platform) {
+        if (completion) {
+            dispatch_async(dispatch_get_main_queue(), ^{ completion(NO); });
+        }
+        return NO;
+    }
+    void (^done)(NSError *) = ^(NSError *error) {
+        if (!completion) return;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            completion(error == nil);
+        });
+    };
+    if (saved) {
+        [platform addURL:url showUIConfirmation:NO completion:done];
+    } else {
+        [platform removeURL:url showUIConfirmation:NO completion:done];
+    }
+    return YES;
 }
