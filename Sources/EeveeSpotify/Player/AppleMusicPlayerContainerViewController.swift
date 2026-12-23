@@ -6,7 +6,7 @@ import UIKit
 
 /// Unified full-screen Apple Music-style player container holding a single opaque
 /// `AppleMusicFluidBackgroundView` and driving zero-flash spring hero transitions between
-/// `.nowPlaying` and full-screen bilingual `.lyrics`.
+/// `.nowPlaying`, full-screen auto-immersive bilingual `.lyrics`, and in-backdrop `.queue`.
 @available(iOS 15.0, *)
 final class AppleMusicPlayerContainerViewController: UIViewController {
     // MARK: - Opaque Card Shell & Shared Fluid Backdrop
@@ -16,7 +16,13 @@ final class AppleMusicPlayerContainerViewController: UIViewController {
     private let topDismissArea = UIView()
     private let grabberView = UIView()
 
-    // MARK: - Shared Hero Elements (morph continuously between .nowPlaying and .lyrics)
+    // Subtle top/bottom legibility scrims shown only when lyrics chrome is floating over full-screen lyrics.
+    private let lyricsTopScrimView = UIView()
+    private let lyricsTopScrimLayer = CAGradientLayer()
+    private let lyricsBottomScrimView = UIView()
+    private let lyricsBottomScrimLayer = CAGradientLayer()
+
+    // MARK: - Shared Hero Elements (morph continuously between .nowPlaying and compact header in .lyrics / .queue)
     private let artworkShadowContainer = UIView()
     private let artworkImageView = UIImageView()
     private let artworkHairlineBorder = CALayer()
@@ -47,12 +53,13 @@ final class AppleMusicPlayerContainerViewController: UIViewController {
     private let lyricsToggleButton = AppleMusicIconPillButton(shape: .roundedSquare(10), restingFillColor: .clear)
     private let outputButton = AppleMusicIconPillButton(shape: .circle, restingFillColor: .clear)
     private let outputNameLabel = UILabel()
-    private let queueButton = AppleMusicIconPillButton(shape: .circle, restingFillColor: .clear)
+    private let queueButton = AppleMusicIconPillButton(shape: .roundedSquare(10), restingFillColor: .clear)
     private let hiddenRoutePicker = AVRoutePickerView(frame: CGRect(x: -1000, y: -1000, width: 32, height: 32))
 
-    // MARK: - Embedded Lyrics Stage
+    // MARK: - Embedded Lyrics & In-Backdrop Queue Stages
     private let lyricsContainerView = UIView()
     private var embeddedLyricsVC: AppleMusicLyricsViewController?
+    private let queueView = AppleMusicQueueView()
 
     // MARK: - State
     private var mode: AppleMusicPlayerMode
@@ -65,6 +72,8 @@ final class AppleMusicPlayerContainerViewController: UIViewController {
     private var isDismissing: Bool = false
     private var isAnimatingMode: Bool = false
     private var hasAppeared: Bool = false
+    private var isLyricsChromeVisible: Bool = true
+    private var lyricsChromeAutoHideWorkItem: DispatchWorkItem?
     private var displayLink: CADisplayLink?
     private var observers: [NSObjectProtocol] = []
     private let modeFeedback = UIImpactFeedbackGenerator(style: .medium)
@@ -86,6 +95,7 @@ final class AppleMusicPlayerContainerViewController: UIViewController {
     }
 
     deinit {
+        cancelLyricsChromeAutoHide()
         stopDisplayLink()
         for observer in observers {
             NotificationCenter.default.removeObserver(observer)
@@ -99,7 +109,6 @@ final class AppleMusicPlayerContainerViewController: UIViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        // Explicitly shield the entire dark player tree from Spotify's Adaptive Light Theme engine.
         EeveeMarkGlassOwnView(view)
         view.backgroundColor = .clear
         setupHierarchy()
@@ -107,9 +116,8 @@ final class AppleMusicPlayerContainerViewController: UIViewController {
         setupGestures()
         installObservers()
 
-        // Always render an opaque, rich fluid artwork backdrop in the full-screen player (never see-through glass).
         backgroundView.setBackgroundStyle(.fluidArtwork)
-        backgroundView.setDimAmount(mode == .lyrics ? 0.14 : 0.0)
+        backgroundView.setDimAmount(targetDimAmount(for: mode))
 
         var seededInitialArt = false
         if let immediate = AppleMusicAlbumArtProvider.immediateArtworkForCurrentTrack() {
@@ -137,6 +145,8 @@ final class AppleMusicPlayerContainerViewController: UIViewController {
         volumeBar.refreshFromSystem()
         if mode == .lyrics {
             embeddedLyricsVC?.setCanvasActive(true)
+            setLyricsChromeVisible(true, animated: false)
+            scheduleLyricsChromeAutoHide(after: 2.0)
         }
         startDisplayLinkIfNeeded()
     }
@@ -149,6 +159,7 @@ final class AppleMusicPlayerContainerViewController: UIViewController {
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
         hasAppeared = false
+        cancelLyricsChromeAutoHide()
         stopDisplayLink()
         backgroundView.setActive(false)
         embeddedLyricsVC?.setCanvasActive(false)
@@ -167,30 +178,45 @@ final class AppleMusicPlayerContainerViewController: UIViewController {
         layoutAllElements(for: mode)
     }
 
-    // MARK: - External Mode Switching
+    // MARK: - External & Internal Three-Mode Hero Switching (.nowPlaying <-> .lyrics <-> .queue)
 
     func switchMode(_ targetMode: AppleMusicPlayerMode, animated: Bool) {
         guard targetMode != mode else { return }
+        let previousMode = mode
+        cancelLyricsChromeAutoHide()
+
         if targetMode == .lyrics {
             ensureEmbeddedLyricsLoaded()
         }
         mode = targetMode
+        isLyricsChromeVisible = true
         modeFeedback.impactOccurred(intensity: 0.5)
 
         if targetMode == .lyrics {
             updateEmbeddedLyricsInsets()
             embeddedLyricsVC?.view.layoutIfNeeded()
+            embeddedLyricsVC?.setEmbeddedChromeVisible(true, animated: false)
             embeddedLyricsVC?.setCanvasActive(true)
+        } else if targetMode == .queue {
+            queueView.update(snapshot: currentSnapshot)
+            queueView.scrollToTop(animated: false)
         }
 
-        backgroundView.setDimAmount(targetMode == .lyrics ? 0.14 : 0.0)
+        backgroundView.setDimAmount(targetDimAmount(for: targetMode))
         startDisplayLinkIfNeeded()
 
         guard animated else {
             layoutAllElements(for: targetMode)
             applyModeVisuals(for: targetMode)
-            if targetMode == .nowPlaying {
+            applyHeroChromeOpacity(visible: true)
+            if targetMode != .lyrics {
                 embeddedLyricsVC?.setCanvasActive(false)
+            }
+            controlsLayer.isHidden = (targetMode != .nowPlaying)
+            lyricsContainerView.isHidden = (targetMode != .lyrics)
+            queueView.isHidden = (targetMode != .queue)
+            if targetMode == .lyrics {
+                scheduleLyricsChromeAutoHide(after: 2.0)
             }
             return
         }
@@ -200,14 +226,27 @@ final class AppleMusicPlayerContainerViewController: UIViewController {
             lyricsContainerView.isHidden = false
             lyricsContainerView.alpha = 0
             lyricsContainerView.transform = CGAffineTransform(translationX: 0, y: 24)
+        } else if targetMode == .queue {
+            queueView.isHidden = false
+            queueView.alpha = 0
+            queueView.transform = CGAffineTransform(translationX: 0, y: 24)
         } else {
             controlsLayer.isHidden = false
         }
 
-        let animator = UIViewPropertyAnimator(duration: 0.52, dampingRatio: 0.86) {
+        // Always restore full chrome visibility when leaving immersive lyrics or entering a new mode.
+        if previousMode == .lyrics {
+            setHeroChromeInteractionEnabled(true)
+        }
+
+        let animator = UIViewPropertyAnimator(duration: 0.50, dampingRatio: 0.86) {
             self.layoutAllElements(for: targetMode)
             self.applyModeVisuals(for: targetMode)
-            self.lyricsContainerView.transform = targetMode == .lyrics
+            self.applyHeroChromeOpacity(visible: true)
+            self.lyricsContainerView.transform = (targetMode == .lyrics)
+                ? .identity
+                : CGAffineTransform(translationX: 0, y: 20)
+            self.queueView.transform = (targetMode == .queue)
                 ? .identity
                 : CGAffineTransform(translationX: 0, y: 20)
         }
@@ -215,21 +254,156 @@ final class AppleMusicPlayerContainerViewController: UIViewController {
             guard let self else { return }
             self.isAnimatingMode = false
             self.lyricsContainerView.transform = .identity
-            if self.mode == .nowPlaying {
-                self.lyricsContainerView.isHidden = true
+            self.queueView.transform = .identity
+            self.controlsLayer.isHidden = (self.mode != .nowPlaying)
+            self.lyricsContainerView.isHidden = (self.mode != .lyrics)
+            self.queueView.isHidden = (self.mode != .queue)
+            if self.mode != .lyrics {
                 self.embeddedLyricsVC?.setCanvasActive(false)
-            } else {
-                self.controlsLayer.isHidden = true
             }
             self.layoutAllElements(for: self.mode)
+            if self.mode == .lyrics {
+                self.scheduleLyricsChromeAutoHide(after: 2.0)
+            }
         }
         animator.startAnimation()
+    }
+
+    private func targetDimAmount(for targetMode: AppleMusicPlayerMode) -> Float {
+        switch targetMode {
+        case .nowPlaying: return 0.0
+        case .lyrics: return 0.14
+        case .queue: return 0.16
+        }
+    }
+
+    // MARK: - Immersive Lyrics Auto-Hide Chrome
+
+    private func scheduleLyricsChromeAutoHide(after delay: TimeInterval) {
+        cancelLyricsChromeAutoHide()
+        guard mode == .lyrics else { return }
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, self.mode == .lyrics, !self.isAnimatingMode, !self.isDismissing else { return }
+            // Keep chrome visible while a modal sheet (Equalizer, Speed/Pitch, Share) is presented on top.
+            if self.presentedViewController != nil {
+                self.scheduleLyricsChromeAutoHide(after: 3.0)
+                return
+            }
+            self.setLyricsChromeVisible(false, animated: true)
+        }
+        lyricsChromeAutoHideWorkItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+    }
+
+    private func cancelLyricsChromeAutoHide() {
+        lyricsChromeAutoHideWorkItem?.cancel()
+        lyricsChromeAutoHideWorkItem = nil
+    }
+
+    private func toggleLyricsChromeFromTap() {
+        guard mode == .lyrics, !isAnimatingMode else { return }
+        if isLyricsChromeVisible {
+            cancelLyricsChromeAutoHide()
+            setLyricsChromeVisible(false, animated: true)
+        } else {
+            setLyricsChromeVisible(true, animated: true)
+            scheduleLyricsChromeAutoHide(after: 3.5)
+        }
+    }
+
+    private func setLyricsChromeVisible(_ visible: Bool, animated: Bool) {
+        guard mode == .lyrics else { return }
+        isLyricsChromeVisible = visible
+        setHeroChromeInteractionEnabled(visible)
+        embeddedLyricsVC?.setEmbeddedChromeVisible(visible, animated: animated)
+
+        let apply = {
+            self.applyHeroChromeOpacity(visible: visible)
+            self.applyLyricsChromeOffsets(visible: visible)
+        }
+
+        if animated {
+            if visible {
+                UIView.animate(
+                    withDuration: 0.28,
+                    delay: 0,
+                    usingSpringWithDamping: 0.86,
+                    initialSpringVelocity: 0.35,
+                    options: [.allowUserInteraction, .beginFromCurrentState],
+                    animations: apply
+                )
+            } else {
+                UIView.animate(
+                    withDuration: 0.42,
+                    delay: 0,
+                    options: [.allowUserInteraction, .curveEaseInOut, .beginFromCurrentState],
+                    animations: apply
+                )
+            }
+        } else {
+            apply()
+        }
+    }
+
+    private func setHeroChromeInteractionEnabled(_ enabled: Bool) {
+        let headerViews: [UIView] = [
+            artworkShadowContainer,
+            titleFadeContainer,
+            explicitBadge,
+            artistButton,
+            likeButton,
+            moreButton,
+            bottomToolbar,
+        ]
+        for v in headerViews {
+            v.isUserInteractionEnabled = enabled
+        }
+    }
+
+    private func applyHeroChromeOpacity(visible: Bool) {
+        let alpha: CGFloat = (mode == .lyrics && !visible) ? 0.0 : 1.0
+        artworkShadowContainer.alpha = alpha
+        titleFadeContainer.alpha = alpha
+        explicitBadge.alpha = alpha
+        artistButton.alpha = alpha
+        likeButton.alpha = alpha * ((currentTrackId != nil && EeveeCollectionCanMutateSavedState()) ? 1.0 : 0.55)
+        moreButton.alpha = alpha
+        bottomToolbar.alpha = alpha
+        grabberView.alpha = (mode == .lyrics && !visible) ? 0.22 : 1.0
+
+        let scrimAlpha: CGFloat = (mode == .lyrics && visible) ? 1.0 : 0.0
+        lyricsTopScrimView.alpha = scrimAlpha
+        lyricsBottomScrimView.alpha = scrimAlpha
+    }
+
+    private func applyLyricsChromeOffsets(visible: Bool) {
+        guard mode == .lyrics else {
+            resetChromeTransforms()
+            return
+        }
+        let topShift: CGAffineTransform = visible ? .identity : CGAffineTransform(translationX: 0, y: -8)
+        let bottomShift: CGAffineTransform = visible ? .identity : CGAffineTransform(translationX: 0, y: 12)
+        artworkShadowContainer.transform = topShift
+        titleFadeContainer.transform = topShift
+        explicitBadge.transform = topShift
+        artistButton.transform = topShift
+        likeButton.transform = topShift
+        moreButton.transform = topShift
+        bottomToolbar.transform = bottomShift
+    }
+
+    private func resetChromeTransforms() {
+        titleFadeContainer.transform = .identity
+        explicitBadge.transform = .identity
+        artistButton.transform = .identity
+        likeButton.transform = .identity
+        moreButton.transform = .identity
+        bottomToolbar.transform = .identity
     }
 
     // MARK: - View Hierarchy
 
     private func setupHierarchy() {
-        // Opaque dark shell guarantees Spotify's underlying light/dark views never bleed through.
         cardShellView.backgroundColor = UIColor(red: 0.08, green: 0.08, blue: 0.11, alpha: 1.0)
         cardShellView.clipsToBounds = true
         cardShellView.layer.cornerCurve = .continuous
@@ -243,9 +417,39 @@ final class AppleMusicPlayerContainerViewController: UIViewController {
         lyricsContainerView.isHidden = (mode != .lyrics)
         cardShellView.addSubview(lyricsContainerView)
 
+        queueView.isHidden = (mode != .queue)
+        cardShellView.addSubview(queueView)
+
         controlsLayer.backgroundColor = .clear
         controlsLayer.isHidden = (mode != .nowPlaying)
         cardShellView.addSubview(controlsLayer)
+
+        // Subtle scrims appear behind top compact header & bottom toolbar only when lyrics chrome is shown.
+        lyricsTopScrimView.isUserInteractionEnabled = false
+        lyricsTopScrimView.alpha = 0
+        lyricsTopScrimLayer.startPoint = CGPoint(x: 0.5, y: 0.0)
+        lyricsTopScrimLayer.endPoint = CGPoint(x: 0.5, y: 1.0)
+        lyricsTopScrimLayer.colors = [
+            UIColor.black.withAlphaComponent(0.42).cgColor,
+            UIColor.black.withAlphaComponent(0.24).cgColor,
+            UIColor.clear.cgColor,
+        ]
+        lyricsTopScrimLayer.locations = [0.0, 0.65, 1.0]
+        lyricsTopScrimView.layer.addSublayer(lyricsTopScrimLayer)
+        cardShellView.addSubview(lyricsTopScrimView)
+
+        lyricsBottomScrimView.isUserInteractionEnabled = false
+        lyricsBottomScrimView.alpha = 0
+        lyricsBottomScrimLayer.startPoint = CGPoint(x: 0.5, y: 0.0)
+        lyricsBottomScrimLayer.endPoint = CGPoint(x: 0.5, y: 1.0)
+        lyricsBottomScrimLayer.colors = [
+            UIColor.clear.cgColor,
+            UIColor.black.withAlphaComponent(0.24).cgColor,
+            UIColor.black.withAlphaComponent(0.42).cgColor,
+        ]
+        lyricsBottomScrimLayer.locations = [0.0, 0.40, 1.0]
+        lyricsBottomScrimView.layer.addSublayer(lyricsBottomScrimLayer)
+        cardShellView.addSubview(lyricsBottomScrimView)
 
         topDismissArea.backgroundColor = .clear
         cardShellView.addSubview(topDismissArea)
@@ -277,7 +481,7 @@ final class AppleMusicPlayerContainerViewController: UIViewController {
         artworkHairlineBorder.cornerRadius = 11
         artworkImageView.layer.addSublayer(artworkHairlineBorder)
 
-        // Shared Hero Metadata with crisp pure white typography and subtle trailing fade mask
+        // Shared Hero Metadata
         titleFadeContainer.backgroundColor = .clear
         titleFadeContainer.clipsToBounds = true
         cardShellView.addSubview(titleFadeContainer)
@@ -329,6 +533,7 @@ final class AppleMusicPlayerContainerViewController: UIViewController {
         elapsedLabel.text = "0:00"
         controlsLayer.addSubview(elapsedLabel)
 
+        // Shown ONLY when an active sleep timer countdown is running.
         statusPillContainer.backgroundColor = UIColor.white.withAlphaComponent(0.14)
         statusPillContainer.layer.cornerCurve = .continuous
         statusPillContainer.layer.cornerRadius = 5.5
@@ -372,7 +577,7 @@ final class AppleMusicPlayerContainerViewController: UIViewController {
         // Volume Bar
         controlsLayer.addSubview(volumeBar)
 
-        // Bottom Persistent Toolbar (clean pure white glyphs; high-contrast Apple Music active tile on Lyrics)
+        // Bottom Persistent Toolbar
         bottomToolbar.backgroundColor = .clear
         cardShellView.addSubview(bottomToolbar)
 
@@ -394,6 +599,8 @@ final class AppleMusicPlayerContainerViewController: UIViewController {
 
         queueButton.setSymbol("list.bullet", pointSize: 19.5, weight: .semibold)
         queueButton.inactiveTintColor = UIColor.white.withAlphaComponent(0.66)
+        queueButton.activeTintColor = UIColor(white: 0.12, alpha: 1.0)
+        queueButton.activeFillColor = UIColor.white.withAlphaComponent(0.86)
         bottomToolbar.addSubview(queueButton)
 
         hiddenRoutePicker.alpha = 0.01
@@ -415,14 +622,14 @@ final class AppleMusicPlayerContainerViewController: UIViewController {
         controlsLayer.frame = cardShellView.bounds
         lyricsContainerView.frame = cardShellView.bounds
 
-        // Top Grabber
         let grabberAreaH: CGFloat = 28
         topDismissArea.frame = CGRect(x: 0, y: safeTop, width: bounds.width, height: grabberAreaH + 14)
         grabberView.frame = CGRect(x: (bounds.width - 38) * 0.5, y: 7, width: 38, height: 5)
 
-        // Persistent Bottom Toolbar
         let toolbarH: CGFloat = 54
         let toolbarBottomPad = max(12, safeBottom + 4)
+        let savedToolbarTransform = bottomToolbar.transform
+        bottomToolbar.transform = .identity
         bottomToolbar.frame = CGRect(
             x: horizontalPad,
             y: bounds.height - toolbarBottomPad - toolbarH,
@@ -436,9 +643,29 @@ final class AppleMusicPlayerContainerViewController: UIViewController {
         outputButton.frame = CGRect(x: thirdW * 1.5 - toolW * 0.5, y: 2, width: toolW, height: toolH)
         outputNameLabel.frame = CGRect(x: thirdW * 0.78, y: toolH + 2, width: thirdW * 1.44, height: 15)
         queueButton.frame = CGRect(x: thirdW * 2.5 - toolW * 0.5, y: 2, width: toolW, height: toolH)
+        bottomToolbar.transform = savedToolbarTransform
+
+        // Scrim frames for immersive lyrics header/footer legibility.
+        let topScrimH = safeTop + grabberAreaH + 4 + 52 + 28
+        lyricsTopScrimView.frame = CGRect(x: 0, y: 0, width: bounds.width, height: topScrimH)
+        lyricsTopScrimLayer.frame = lyricsTopScrimView.bounds
+
+        let bottomScrimH = toolbarBottomPad + toolbarH + 36
+        lyricsBottomScrimView.frame = CGRect(x: 0, y: bounds.height - bottomScrimH, width: bounds.width, height: bottomScrimH)
+        lyricsBottomScrimLayer.frame = lyricsBottomScrimView.bounds
+
+        // Queue container sits cleanly between compact header and bottom toolbar.
+        let queueTop = safeTop + grabberAreaH + 4 + 52 + 12
+        let queueBottom = bounds.height - toolbarBottomPad - toolbarH - 8
+        let savedQueueTransform = queueView.transform
+        queueView.transform = .identity
+        queueView.frame = CGRect(x: 0, y: queueTop, width: bounds.width, height: max(140, queueBottom - queueTop))
+        queueView.transform = savedQueueTransform
 
         let actionBtnSize: CGFloat = 34
         let actionGap: CGFloat = 8
+
+        resetChromeTransforms()
 
         if targetMode == .nowPlaying {
             let side = CGFloat(AppleMusicPlayerPolicy.artworkSideLength(
@@ -448,7 +675,7 @@ final class AppleMusicPlayerContainerViewController: UIViewController {
             let controlsBlockH: CGFloat = 236
             let metadataBlockH: CGFloat = 56
             let topLimit = safeTop + grabberAreaH + 12
-            let bottomLimit = bottomToolbar.frame.minY - 12
+            let bottomLimit = bounds.height - toolbarBottomPad - toolbarH - 12
             let availableH = max(side + metadataBlockH + controlsBlockH, bottomLimit - topLimit)
             let extraSpace = max(0, availableH - (side + metadataBlockH + controlsBlockH))
             let artTopGap = min(32, extraSpace * 0.30)
@@ -480,7 +707,6 @@ final class AppleMusicPlayerContainerViewController: UIViewController {
             layoutTitleAndExplicitBadge(originX: horizontalPad, originY: metaY, maxWidth: textMaxW, rowHeight: 28)
             artistButton.frame = CGRect(x: horizontalPad, y: metaY + 29, width: textMaxW, height: 24)
 
-            // Scrubber & Time Labels
             var y = metaY + metadataBlockH + metaToControlsGap
             scrubber.frame = CGRect(x: horizontalPad, y: y, width: contentW, height: 28)
             y += 28
@@ -490,9 +716,8 @@ final class AppleMusicPlayerContainerViewController: UIViewController {
             remainingLabel.frame = CGRect(x: bounds.width - horizontalPad - timeW, y: y + timeOffsetY, width: timeW, height: 17)
             layoutStatusPill(centerX: bounds.midX, y: y + timeOffsetY, maxWidth: max(60, contentW - timeW * 2 - 16))
 
-            // Transport Row centered between scrubber and volume bar
             let volumeH: CGFloat = 34
-            let volumeY = bottomToolbar.frame.minY - volumeH - 16
+            let volumeY = (bounds.height - toolbarBottomPad - toolbarH) - volumeH - 16
             let transportCenterY = (elapsedLabel.frame.maxY + volumeY) * 0.5
             let playW: CGFloat = 74
             let skipW: CGFloat = 58
@@ -508,7 +733,7 @@ final class AppleMusicPlayerContainerViewController: UIViewController {
 
             volumeBar.frame = CGRect(x: horizontalPad, y: volumeY, width: contentW, height: volumeH)
         } else {
-            // Compact Hero Header at Top of Shared Backdrop (Apple Music Lyrics Mode)
+            // Compact Hero Header shared cleanly by both `.lyrics` and `.queue` modes.
             let miniSide: CGFloat = 52
             let headerY = safeTop + grabberAreaH + 4
             artworkShadowContainer.transform = .identity
@@ -517,9 +742,9 @@ final class AppleMusicPlayerContainerViewController: UIViewController {
             artworkImageView.layer.cornerRadius = 7
             artworkHairlineBorder.frame = artworkImageView.bounds
             artworkHairlineBorder.cornerRadius = 7
-            applyArtworkScale(playing: true, forMode: .lyrics)
+            applyArtworkScale(playing: true, forMode: targetMode)
 
-            moreButton.frame = CGRect(x: bounds.width - horizontalPad - actionBtnSize, y: headerY + (miniSide - actionBtnSize) * 0.5, width: actionBtnSize, height: actionBtnSize)
+            moreButton.frame = CGRect(x: bounds.width - horizontalPad - actionBtnSize + 4, y: headerY + (miniSide - actionBtnSize) * 0.5, width: actionBtnSize, height: actionBtnSize)
             likeButton.frame = CGRect(x: moreButton.frame.minX - actionGap - actionBtnSize, y: headerY + (miniSide - actionBtnSize) * 0.5, width: actionBtnSize, height: actionBtnSize)
 
             let textX = artworkShadowContainer.frame.maxX + 12
@@ -531,6 +756,9 @@ final class AppleMusicPlayerContainerViewController: UIViewController {
             artistButton.frame = CGRect(x: textX, y: headerY + 27, width: textMaxW, height: 19)
 
             updateEmbeddedLyricsInsets()
+            if targetMode == .lyrics && !isLyricsChromeVisible {
+                applyLyricsChromeOffsets(visible: false)
+            }
         }
     }
 
@@ -573,19 +801,26 @@ final class AppleMusicPlayerContainerViewController: UIViewController {
 
     private func applyModeVisuals(for targetMode: AppleMusicPlayerMode) {
         let isNowPlaying = (targetMode == .nowPlaying)
+        let isLyrics = (targetMode == .lyrics)
+        let isQueue = (targetMode == .queue)
+
         controlsLayer.alpha = isNowPlaying ? 1.0 : 0.0
-        lyricsContainerView.alpha = isNowPlaying ? 0.0 : 1.0
-        lyricsToggleButton.isSelectedState = !isNowPlaying
-        lyricsToggleButton.setSymbol(isNowPlaying ? "quote.bubble" : "quote.bubble.fill", pointSize: 19.5, weight: .semibold)
-        artworkShadowContainer.layer.shadowOpacity = isNowPlaying ? (isPlayingVisual ? 0.52 : 0.32) : 0.24
-        artworkShadowContainer.layer.shadowRadius = isNowPlaying ? (isPlayingVisual ? 32 : 18) : 10
+        lyricsContainerView.alpha = isLyrics ? 1.0 : 0.0
+        queueView.alpha = isQueue ? 1.0 : 0.0
+
+        lyricsToggleButton.isSelectedState = isLyrics
+        lyricsToggleButton.setSymbol(isLyrics ? "quote.bubble.fill" : "quote.bubble", pointSize: 19.5, weight: .semibold)
+        queueButton.isSelectedState = isQueue
+
+        artworkShadowContainer.layer.shadowOpacity = isNowPlaying ? (isPlayingVisual ? 0.42 : 0.28) : 0.24
+        artworkShadowContainer.layer.shadowRadius = isNowPlaying ? (isPlayingVisual ? 36 : 18) : 10
         artworkShadowContainer.layer.shadowOffset = isNowPlaying
-            ? CGSize(width: 0, height: isPlayingVisual ? 20 : 10)
+            ? CGSize(width: 0, height: isPlayingVisual ? 18 : 10)
             : CGSize(width: 0, height: 4)
     }
 
     private func applyArtworkScale(playing: Bool, forMode targetMode: AppleMusicPlayerMode) {
-        if targetMode == .lyrics {
+        if targetMode != .nowPlaying {
             artworkShadowContainer.transform = .identity
             return
         }
@@ -608,6 +843,24 @@ final class AppleMusicPlayerContainerViewController: UIViewController {
                 self?.dismissPlayer(animated: animated)
             }
         )
+        vc.onToggleHostChrome = { [weak self] in
+            self?.toggleLyricsChromeFromTap()
+        }
+        vc.isHostChromeHidden = { [weak self] in
+            guard let self else { return false }
+            return self.mode == .lyrics && !self.isLyricsChromeVisible
+        }
+        vc.onUserScrollStateChanged = { [weak self] isScrolling in
+            guard let self, self.mode == .lyrics, self.isLyricsChromeVisible else { return }
+            if isScrolling {
+                self.scheduleLyricsChromeAutoHide(after: 2.5)
+            }
+        }
+        vc.onTranslateInteraction = { [weak self] in
+            guard let self, self.mode == .lyrics else { return }
+            self.scheduleLyricsChromeAutoHide(after: 3.5)
+        }
+
         addChild(vc)
         vc.view.frame = lyricsContainerView.bounds
         vc.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
@@ -645,6 +898,20 @@ final class AppleMusicPlayerContainerViewController: UIViewController {
         let connectLongPress = UILongPressGestureRecognizer(target: self, action: #selector(handleOutputLongPress(_:)))
         connectLongPress.minimumPressDuration = 0.45
         outputButton.addGestureRecognizer(connectLongPress)
+
+        queueView.onSelectTrackAtIndex = { [weak self] index in
+            KaraokePlaybackController.shared.skipToUpcomingTrack(at: index)
+            self?.queueView.scrollToTop(animated: true)
+        }
+        queueView.onToggleShuffle = {
+            KaraokePlaybackController.shared.toggleShuffle()
+        }
+        queueView.onCycleRepeat = {
+            KaraokePlaybackController.shared.cycleRepeatMode()
+        }
+        queueView.onOpenNativeQueue = { [weak self] in
+            self?.dismissAndOpenURI("spotify:now-playing:queue")
+        }
 
         scrubber.onValueChanged = { [weak self] ratio in
             guard let self else { return }
@@ -793,7 +1060,7 @@ final class AppleMusicPlayerContainerViewController: UIViewController {
     }
 
     @objc private func handleArtworkTap() {
-        if mode == .lyrics {
+        if mode != .nowPlaying {
             switchMode(.nowPlaying, animated: true)
         }
     }
@@ -804,6 +1071,9 @@ final class AppleMusicPlayerContainerViewController: UIViewController {
     }
 
     @objc private func handleLikeTap() {
+        if mode == .lyrics {
+            scheduleLyricsChromeAutoHide(after: 3.5)
+        }
         guard let uri = currentSnapshot.saveTrackURI
             ?? currentSnapshot.trackId.map({ "spotify:track:\($0)" }) else { return }
         let targetSaved = !isSavedTrack
@@ -841,10 +1111,13 @@ final class AppleMusicPlayerContainerViewController: UIViewController {
     }
 
     @objc private func handleLyricsToggleTap() {
-        switchMode(mode == .nowPlaying ? .lyrics : .nowPlaying, animated: true)
+        switchMode(mode == .lyrics ? .nowPlaying : .lyrics, animated: true)
     }
 
     @objc private func handleOutputTap() {
+        if mode == .lyrics {
+            scheduleLyricsChromeAutoHide(after: 3.5)
+        }
         tapFeedback.impactOccurred(intensity: 0.5)
         for subview in hiddenRoutePicker.subviews {
             if let button = subview as? UIButton {
@@ -862,8 +1135,7 @@ final class AppleMusicPlayerContainerViewController: UIViewController {
     }
 
     @objc private func handleQueueTap() {
-        tapFeedback.impactOccurred(intensity: 0.5)
-        dismissAndOpenURI("spotify:now-playing:queue")
+        switchMode(mode == .queue ? .nowPlaying : .queue, animated: true)
     }
 
     private func presentShareSheet(trackId: String) {
@@ -979,6 +1251,7 @@ final class AppleMusicPlayerContainerViewController: UIViewController {
     }
 
     private func dismissPlayer(animated: Bool, completion: (() -> Void)? = nil) {
+        cancelLyricsChromeAutoHide()
         stopDisplayLink()
         backgroundView.setActive(false)
         embeddedLyricsVC?.setCanvasActive(false)
@@ -1023,6 +1296,7 @@ final class AppleMusicPlayerContainerViewController: UIViewController {
         isPlayingVisual = snap.isEffectivelyPlaying
 
         backgroundView.setPlaying(isPlayingVisual)
+        queueView.update(snapshot: snap)
 
         if trackChanged || titleLabel.text != snap.trackTitle {
             titleLabel.text = snap.trackTitle.isEmpty ? "Spotify" : snap.trackTitle
@@ -1068,13 +1342,13 @@ final class AppleMusicPlayerContainerViewController: UIViewController {
 
         switch snap.repeatMode {
         case .off:
-            repeatButton.setSymbol("repeat", pointSize: 16.5, weight: .semibold)
+            repeatButton.setSymbol("repeat", pointSize: 15.5, weight: .semibold)
             repeatButton.isSelectedState = false
         case .context:
-            repeatButton.setSymbol("repeat", pointSize: 16.5, weight: .semibold)
+            repeatButton.setSymbol("repeat", pointSize: 15.5, weight: .semibold)
             repeatButton.isSelectedState = true
         case .track:
-            repeatButton.setSymbol("repeat.1", pointSize: 16.5, weight: .semibold)
+            repeatButton.setSymbol("repeat.1", pointSize: 15.5, weight: .semibold)
             repeatButton.isSelectedState = true
         }
         repeatButton.alpha = snap.canToggleRepeat ? 1.0 : 0.35
@@ -1111,7 +1385,8 @@ final class AppleMusicPlayerContainerViewController: UIViewController {
         let symbol = isSaved ? "heart.fill" : "heart"
         likeButton.setSymbol(symbol, pointSize: 19.5, weight: isSaved ? .semibold : .medium)
         likeButton.isSelectedState = isSaved
-        likeButton.alpha = (currentTrackId != nil && EeveeCollectionCanMutateSavedState()) ? 1.0 : 0.55
+        let baseAlpha: CGFloat = (currentTrackId != nil && EeveeCollectionCanMutateSavedState()) ? 1.0 : 0.55
+        likeButton.alpha = (mode == .lyrics && !isLyricsChromeVisible) ? 0.0 : baseAlpha
     }
 
     private func applyArtworkImage(_ image: UIImage?, colors: [UIColor], animated: Bool, isInitial: Bool) {
@@ -1165,24 +1440,19 @@ final class AppleMusicPlayerContainerViewController: UIViewController {
     }
 
     private func updateStatusPill() {
-        var tags: [String] = []
-        if let sleepText = PlayerSleepTimer.shared.remainingMinutesText {
-            tags.append("\u{263E} \(sleepText)")
-        }
-        if SpeedPitch.speed != 1.0 {
-            tags.append(String(format: "%.2f\u{00D7}", SpeedPitch.speed))
-        }
-        if UserDefaults.equalizerOptions.enabled {
-            tags.append("EQ")
-        }
-        let joined = tags.joined(separator: " \u{00B7} ")
-        statusPillLabel.text = joined
-        statusPillContainer.isHidden = joined.isEmpty
-        if !statusPillContainer.isHidden && !isAnimatingMode {
-            let bounds = view.bounds
-            let horizontalPad: CGFloat = min(32, max(26, bounds.width * 0.072))
-            let contentW = max(200, bounds.width - horizontalPad * 2)
-            layoutStatusPill(centerX: bounds.midX, y: elapsedLabel.frame.minY, maxWidth: max(60, contentW - 124))
+        // Keep the center below the progress bar completely clean; only show an active sleep timer badge.
+        if let sleepText = PlayerSleepTimer.shared.remainingMinutesText, !sleepText.isEmpty {
+            statusPillLabel.text = "\u{263E} \(sleepText)"
+            statusPillContainer.isHidden = false
+            if !isAnimatingMode {
+                let bounds = view.bounds
+                let horizontalPad: CGFloat = min(32, max(26, bounds.width * 0.072))
+                let contentW = max(200, bounds.width - horizontalPad * 2)
+                layoutStatusPill(centerX: bounds.midX, y: elapsedLabel.frame.minY, maxWidth: max(60, contentW - 124))
+            }
+        } else {
+            statusPillLabel.text = nil
+            statusPillContainer.isHidden = true
         }
     }
 
@@ -1225,11 +1495,10 @@ final class AppleMusicPlayerContainerViewController: UIViewController {
 extension AppleMusicPlayerContainerViewController: UIGestureRecognizerDelegate {
     func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
         guard let pan = gestureRecognizer as? UIPanGestureRecognizer else { return true }
-        if mode == .lyrics {
-            let loc = pan.location(in: cardShellView)
+        let loc = pan.location(in: cardShellView)
+        if mode == .lyrics || mode == .queue {
             return loc.y < view.safeAreaInsets.top + 96
         }
-        let loc = pan.location(in: cardShellView)
         if scrubber.frame.insetBy(dx: -8, dy: -12).contains(loc)
             || volumeBar.frame.insetBy(dx: -8, dy: -12).contains(loc) {
             return false
@@ -1302,8 +1571,6 @@ final class AppleMusicPlayerPresenter {
         host.present(controller, animated: true)
     }
 
-    /// Temporarily bypasses interception and opens Spotify's original Now Playing view
-    /// as a clean escape hatch from the custom player's More menu.
     static func openNativeNowPlayingBypassingInterception() {
         bypassNativeUntil = CACurrentMediaTime() + 1.8
         let showSel = NSSelectorFromString("setNowPlayingUIVisibleWithNavigationReason:completion:")

@@ -78,6 +78,7 @@ final class KaraokePlaybackTracker {
     private var lastCanToggleShuffle: Bool = true
     private var lastCanToggleRepeat: Bool = true
     private var lastUpcomingTracks: [KaraokeUpcomingTrackSnapshot] = []
+    private var lastUpcomingTrackObjects: [AnyObject] = []
     private var lastTrackId: String?
     // Only ever set from the player observer, unlike lastTrackId (which a lyrics fetch also sets).
     private var observedTrackId: String?
@@ -127,6 +128,13 @@ final class KaraokePlaybackTracker {
 
     func activeEsperantoPlayer() -> AnyObject? {
         queue.sync { esperantoPlayerRef }
+    }
+
+    func upcomingTrackObject(at index: Int) -> AnyObject? {
+        queue.sync {
+            guard index >= 0, index < lastUpcomingTrackObjects.count else { return nil }
+            return lastUpcomingTrackObjects[index]
+        }
     }
 
     func processStateChange(state: AnyObject) {
@@ -190,7 +198,7 @@ final class KaraokePlaybackTracker {
         let disallowRepCtx = safeBool(on: restrictionsObj, key: "disallowTogglingRepeatContext") ?? false
         let disallowRepTrk = safeBool(on: restrictionsObj, key: "disallowTogglingRepeatTrack") ?? false
 
-        let upcomingTracks = extractUpcomingTracks(from: safeValue("future"))
+        let upcomingExtracted = extractUpcomingTracks(from: safeValue("future"))
 
         let isNonTrackItem = trackId == nil && !uriString.isEmpty
 
@@ -236,8 +244,9 @@ final class KaraokePlaybackTracker {
             self.lastCanSkipPrevious = !disallowSkipPrev
             self.lastCanToggleShuffle = !disallowShuffle
             self.lastCanToggleRepeat = !(disallowRepCtx && disallowRepTrk)
-            if let upcomingTracks {
-                self.lastUpcomingTracks = upcomingTracks
+            if let upcomingExtracted {
+                self.lastUpcomingTracks = upcomingExtracted.snapshots
+                self.lastUpcomingTrackObjects = upcomingExtracted.objects
             }
 
             if effectivelyPlaying {
@@ -656,26 +665,35 @@ final class KaraokePlaybackTracker {
         return nil
     }
 
-    private func extractUpcomingTracks(from rawFuture: Any?) -> [KaraokeUpcomingTrackSnapshot]? {
+    private func extractUpcomingTracks(from rawFuture: Any?) -> (snapshots: [KaraokeUpcomingTrackSnapshot], objects: [AnyObject])? {
         guard let array = rawFuture as? [AnyObject] else { return nil }
-        var result: [KaraokeUpcomingTrackSnapshot] = []
-        result.reserveCapacity(min(12, array.count))
-        for item in array.prefix(12) {
+        var snapshots: [KaraokeUpcomingTrackSnapshot] = []
+        var objects: [AnyObject] = []
+        let limit = min(40, array.count)
+        snapshots.reserveCapacity(limit)
+        objects.reserveCapacity(limit)
+        for item in array.prefix(limit) {
+            if safeBool(on: item, key: "spt_isHidden") == true
+                || safeBool(on: item, key: "spt_trackIsDelimiter") == true
+                || safeBool(on: item, key: "spt_trackIsMetaTrack") == true {
+                continue
+            }
             let meta = extractTrackMetadata(from: item)
             guard !meta.title.isEmpty else { continue }
             let uri = safeURIString(on: item, key: "URI") ?? ""
             let tid: String? = uri.hasPrefix("spotify:track:")
                 ? String(uri.dropFirst("spotify:track:".count))
                 : nil
-            result.append(KaraokeUpcomingTrackSnapshot(
+            snapshots.append(KaraokeUpcomingTrackSnapshot(
                 trackId: tid,
                 trackURI: uri,
                 title: meta.title,
                 artist: meta.artist,
                 artworkURL: meta.artworkURL
             ))
+            objects.append(item)
         }
-        return result
+        return (snapshots, objects)
     }
 
     private func extractTrackMetadata(from trackObj: AnyObject?) -> ExtractedTrackMetadata {

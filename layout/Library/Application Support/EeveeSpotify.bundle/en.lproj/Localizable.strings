@@ -1199,3 +1199,6 @@ manage_downloads_subtitle = "Pixie offline downloads";
 "player_sleep_turn_off" = "Turn off timer";
 "player_spotify_connect" = "Spotify Connect Devices";
 "player_open_native" = "Open Original Player";
+"player_playing_next" = "Playing Next";
+"player_queue_empty" = "Nothing queued next";
+"player_manage_full_queue" = "Manage Full Queue";

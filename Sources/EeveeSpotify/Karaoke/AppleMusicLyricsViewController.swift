@@ -67,6 +67,11 @@ final class AppleMusicLyricsViewController: UIViewController {
     }
 
     var onLyricsAvailabilityChanged: ((Bool) -> Void)?
+    var onToggleHostChrome: (() -> Void)?
+    var isHostChromeHidden: (() -> Bool)?
+    var onUserScrollStateChanged: ((Bool) -> Void)?
+    var onTranslateInteraction: (() -> Void)?
+    private var isHostChromeExternallyVisible = true
 
     init(
         trackId: String?,
@@ -125,6 +130,19 @@ final class AppleMusicLyricsViewController: UIViewController {
         refreshPlaybackState()
     }
 
+    /// Synchronizes the floating translate button visibility with the unified player's auto-hiding chrome.
+    func setEmbeddedChromeVisible(_ visible: Bool, animated: Bool) {
+        isHostChromeExternallyVisible = visible
+        guard usesSharedBackdrop, isViewLoaded else { return }
+        if visible {
+            if canShowTranslateControl {
+                setTranslateButtonVisible(true, animated: animated)
+            }
+        } else {
+            setTranslateButtonVisible(false, animated: animated)
+        }
+    }
+
     /// Toggles the 120Hz lyrics display link when embedded inside the unified player container
     /// so returning to Now Playing mode incurs zero extra CADisplayLink work.
     func setCanvasActive(_ active: Bool) {
@@ -139,8 +157,8 @@ final class AppleMusicLyricsViewController: UIViewController {
             canvasView.updateViewportBoundsChanged(snap: true)
             canvasView.startDisplayLink()
             syncTrackAndLyricsIfNeeded()
-            if canShowTranslateControl {
-                presentTranslateButtonTemporarily(duration: 3.2)
+            if canShowTranslateControl && isHostChromeExternallyVisible {
+                setTranslateButtonVisible(true, animated: true)
             }
         } else {
             canvasView.stopDisplayLink()
@@ -204,8 +222,10 @@ final class AppleMusicLyricsViewController: UIViewController {
         let btnBottomMargin: CGFloat
 
         if usesSharedBackdrop {
-            canvasTop = customTopInset
-            canvasBottom = view.bounds.height - customBottomInset
+            // Keep the lyrics canvas full-screen at all times so auto-hiding the host's
+            // top header and bottom toolbar never triggers a vertical layout jump.
+            canvasTop = safeTop + 16
+            canvasBottom = view.bounds.height - max(8, safeBottom)
             btnBottomMargin = customBottomInset + 10
         } else {
             // Generous invisible swipe-down strip at the top; visually only a slim subtle grabber pill.
@@ -383,14 +403,24 @@ final class AppleMusicLyricsViewController: UIViewController {
             self?.handleEmptySpaceTap()
         }
 
+        canvasView.shouldInterceptChromeRevealTap = { [weak self] point, size in
+            guard let self, self.usesSharedBackdrop else { return false }
+            guard self.isHostChromeHidden?() == true else { return false }
+            // Bottom edge zone (112pt) or top edge zone (92pt) cleanly reveals hidden controls.
+            return point.y >= size.height - 112 || point.y <= 92
+        }
+
         canvasView.shouldInterceptBottomRightRevealTap = { [weak self] in
             guard let self else { return false }
             return !self.isTranslateButtonVisible && self.canShowTranslateControl
         }
 
         canvasView.onUserScrollStateChanged = { [weak self] isScrolling in
-            guard let self, isScrolling, self.isTranslateButtonVisible else { return }
-            self.scheduleHideTranslateButton(after: 3.5)
+            guard let self else { return }
+            self.onUserScrollStateChanged?(isScrolling)
+            if !self.usesSharedBackdrop, isScrolling, self.isTranslateButtonVisible {
+                self.scheduleHideTranslateButton(after: 3.5)
+            }
         }
     }
 
@@ -681,6 +711,10 @@ final class AppleMusicLyricsViewController: UIViewController {
     }
 
     private func handleEmptySpaceTap() {
+        if usesSharedBackdrop, let onToggleHostChrome {
+            onToggleHostChrome()
+            return
+        }
         guard canShowTranslateControl else { return }
         if isTranslateButtonVisible {
             setTranslateButtonVisible(false, animated: true)
@@ -710,6 +744,7 @@ final class AppleMusicLyricsViewController: UIViewController {
     @objc private func handleTranslateButtonTap() {
         handleTranslateButtonTouchCancel()
         translateFeedback.impactOccurred()
+        onTranslateInteraction?()
         scheduleHideTranslateButton(after: 3.5)
 
         switch translationStatus {
@@ -750,11 +785,17 @@ final class AppleMusicLyricsViewController: UIViewController {
 
     private func presentTranslateButtonTemporarily(duration: TimeInterval) {
         guard canShowTranslateControl else { return }
+        if usesSharedBackdrop {
+            // Host container controls chrome visibility lifecycle in unified immersive mode.
+            setTranslateButtonVisible(isHostChromeExternallyVisible, animated: true)
+            return
+        }
         setTranslateButtonVisible(true, animated: true)
         scheduleHideTranslateButton(after: duration)
     }
 
     private func scheduleHideTranslateButton(after seconds: TimeInterval) {
+        guard !usesSharedBackdrop else { return }
         hideTranslateButtonWorkItem?.cancel()
         let item = DispatchWorkItem { [weak self] in
             self?.setTranslateButtonVisible(false, animated: true)

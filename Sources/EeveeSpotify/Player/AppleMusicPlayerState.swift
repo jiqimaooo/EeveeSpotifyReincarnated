@@ -10,6 +10,7 @@ enum KaraokeRepeatMode: Int, Codable, Equatable {
 enum AppleMusicPlayerMode: Equatable {
     case nowPlaying
     case lyrics
+    case queue
 }
 
 /// Pure Foundation policy & formatting helpers for the Apple Music-style player.

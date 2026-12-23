@@ -504,3 +504,6 @@ player_sleep_end_of_track = "この曲の終了時";
 player_sleep_turn_off = "タイマーをオフ";
 player_spotify_connect = "Spotify Connect デバイス";
 player_open_native = "標準プレイヤーを開く";
+player_playing_next = "次に再生";
+player_queue_empty = "次に再生する曲がありません";
+player_manage_full_queue = "キューを編集";

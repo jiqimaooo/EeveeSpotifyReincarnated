@@ -67,6 +67,26 @@ BOOL EeveeInvokeSkipEsperanto(id target, BOOL nextTrack) {
     return YES;
 }
 
+BOOL EeveeInvokeSkipToTrackEsperanto(id target, id track) {
+    if (!target || !track) return NO;
+    // Verified on Spotify 9.2.6: -[SPTEsperantoPlayer skipToNextTrackWithOptions:track:loggingParams:] (@40@0:8@16@24@32)
+    SEL sel = NSSelectorFromString(@"skipToNextTrackWithOptions:track:loggingParams:");
+    if ([target respondsToSelector:sel]) {
+        typedef id (*Skip3Fn)(id, SEL, id, id, id);
+        Skip3Fn fn = (Skip3Fn)objc_msgSend;
+        (void)fn(target, sel, nil, track, nil);
+        return YES;
+    }
+    SEL sel2 = NSSelectorFromString(@"skipToNextTrackWithOptions:track:");
+    if ([target respondsToSelector:sel2]) {
+        typedef id (*Skip2Fn)(id, SEL, id, id);
+        Skip2Fn fn = (Skip2Fn)objc_msgSend;
+        (void)fn(target, sel2, nil, track);
+        return YES;
+    }
+    return NO;
+}
+
 BOOL EeveeInvokeSetPausedEsperanto(id target, BOOL paused) {
     if (!target) return NO;
     // Verified on Spotify 9.2.6: SPTEsperantoPlayer exports pause: and resume: (@24@0:8@16).

@@ -260,6 +260,15 @@ final class KaraokePlaybackController {
     }
 
     @discardableResult
+    func skipToUpcomingTrack(at index: Int) -> Bool {
+        guard let player = KaraokePlaybackTracker.shared.activeEsperantoPlayer(),
+              let trackObj = KaraokePlaybackTracker.shared.upcomingTrackObject(at: index) else {
+            return false
+        }
+        return EeveeInvokeSkipToTrackEsperanto(player, trackObj)
+    }
+
+    @discardableResult
     func setTrackSaved(_ saved: Bool, uri: String, completion: ((Bool) -> Void)? = nil) -> Bool {
         EeveeCollectionSetTrackSaved(uri, saved, completion)
     }

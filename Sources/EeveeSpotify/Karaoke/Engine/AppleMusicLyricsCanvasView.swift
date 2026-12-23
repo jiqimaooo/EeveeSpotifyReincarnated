@@ -99,6 +99,7 @@ final class AppleMusicLyricsCanvasView: UIView, UIGestureRecognizerDelegate {
     var onSeekToMs: ((Int) -> Void)?
     var onTapEmptySpace: (() -> Void)?
     var shouldInterceptBottomRightRevealTap: (() -> Bool)?
+    var shouldInterceptChromeRevealTap: ((CGPoint, CGSize) -> Bool)?
     var onUserScrollStateChanged: ((Bool) -> Void)?
 
     private let contentContainer = UIView()
@@ -853,6 +854,12 @@ final class AppleMusicLyricsCanvasView: UIView, UIGestureRecognizerDelegate {
             return
         }
         let pt = gesture.location(in: contentContainer)
+        // When the unified player's top/bottom chrome is auto-hidden in immersive lyrics mode,
+        // tapping the bottom or top edge zones cleanly reveals the controls instead of seeking a blurred edge line.
+        if shouldInterceptChromeRevealTap?(pt, bounds.size) == true {
+            onTapEmptySpace?()
+            return
+        }
         // If the floating translate button is hidden on a translatable track, tapping the
         // bottom-right corner reveals it cleanly instead of accidentally seeking a distant line,
         // while panning from that corner still scrolls freely.

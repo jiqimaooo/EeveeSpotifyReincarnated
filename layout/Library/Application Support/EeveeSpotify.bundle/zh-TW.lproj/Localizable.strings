@@ -621,3 +621,6 @@ player_sleep_end_of_track = "目前歌曲播完後";
 player_sleep_turn_off = "關閉定時";
 player_spotify_connect = "Spotify Connect 裝置";
 player_open_native = "開啟原版播放頁";
+player_playing_next = "待播清單";
+player_queue_empty = "暫無待播歌曲";
+player_manage_full_queue = "管理完整佇列";

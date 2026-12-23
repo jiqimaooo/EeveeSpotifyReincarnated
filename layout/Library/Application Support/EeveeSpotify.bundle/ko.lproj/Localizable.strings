@@ -484,3 +484,6 @@ player_sleep_end_of_track = "현재 곡 종료 시";
 player_sleep_turn_off = "타이머 끄기";
 player_spotify_connect = "Spotify Connect 기기";
 player_open_native = "기본 플레이어 열기";
+player_playing_next = "다음 재생 목록";
+player_queue_empty = "대기 중인 곡이 없습니다";
+player_manage_full_queue = "전체 재생 목록 관리";

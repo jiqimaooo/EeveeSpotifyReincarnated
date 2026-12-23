@@ -156,6 +156,9 @@ class BundleHelper {
         "player_sleep_turn_off": "\u{5173}\u{95ED}\u{5B9A}\u{65F6}",
         "player_spotify_connect": "Spotify Connect \u{8BBE}\u{5907}",
         "player_open_native": "\u{6253}\u{5F00}\u{539F}\u{7248}\u{64AD}\u{653E}\u{9875}",
+        "player_playing_next": "\u{5F85}\u{64AD}\u{6E05}\u{5355}",
+        "player_queue_empty": "\u{6682}\u{65E0}\u{5F85}\u{64AD}\u{6B4C}\u{66F2}",
+        "player_manage_full_queue": "\u{7BA1}\u{7406}\u{5B8C}\u{6574}\u{961F}\u{5217}",
         "local_playlist_download_button": "\u{663E}\u{793A}\u{6B4C}\u{5355}\u{4E0B}\u{8F7D}\u{6309}\u{94AE}",
         "local_playlist_download_setting_hint": "\u{6B64}\u{6B4C}\u{5355}\u{6309}\u{94AE}\u{4EC5}\u{7528}\u{4E8E}\u{901A}\u{8FC7} Wi-Fi \u{540C}\u{6B65}\u{672C}\u{5730}\u{6587}\u{4EF6}\u{3002}\u{4F60}\u{53EF}\u{4EE5}\u{5728} EeveeSpotify \u{8BBE}\u{7F6E} \u{2192} \u{6742}\u{9879}\u{8BBE}\u{5B9A} \u{2192} \u{663E}\u{793A}\u{6B4C}\u{5355}\u{4E0B}\u{8F7D}\u{6309}\u{94AE} \u{4E2D}\u{5C06}\u{5176}\u{9690}\u{85CF}\u{3002}",
         "manage_downloads": "\u{4E0B}\u{8F7D}\u{7BA1}\u{7406}",
@@ -252,6 +255,9 @@ class BundleHelper {
         "player_sleep_turn_off": "\u{95DC}\u{9589}\u{5B9A}\u{6642}",
         "player_spotify_connect": "Spotify Connect \u{88DD}\u{7F6E}",
         "player_open_native": "\u{958B}\u{555F}\u{539F}\u{7248}\u{64AD}\u{653E}\u{9801}",
+        "player_playing_next": "\u{5F85}\u{64AD}\u{6E05}\u{55AE}",
+        "player_queue_empty": "\u{66AB}\u{7121}\u{5F85}\u{64AD}\u{6B4C}\u{66F2}",
+        "player_manage_full_queue": "\u{7BA1}\u{7406}\u{5B8C}\u{6574}\u{4F47}\u{5217}",
         "local_playlist_download_button": "\u{986F}\u{793A}\u{6B4C}\u{55AE}\u{4E0B}\u{8F09}\u{6309}\u{9215}",
         "local_playlist_download_setting_hint": "\u{6B64}\u{6B4C}\u{55AE}\u{6309}\u{9215}\u{50C5}\u{7528}\u{65BC}\u{900F}\u{904E} Wi-Fi \u{540C}\u{6B65}\u{672C}\u{6A5F}\u{6A94}\u{6848}\u{3002}\u{4F60}\u{53EF}\u{4EE5}\u{5728} EeveeSpotify \u{8A2D}\u{5B9A} \u{2192} \u{96DC}\u{9805}\u{8A2D}\u{5B9A} \u{2192} \u{986F}\u{793A}\u{6B4C}\u{55AE}\u{4E0B}\u{8F09}\u{6309}\u{9215} \u{4E2D}\u{5C07}\u{5176}\u{96B1}\u{85CF}\u{3002}",
         "manage_downloads": "\u{4E0B}\u{8F09}\u{7BA1}\u{7406}",
@@ -348,6 +354,9 @@ class BundleHelper {
         "player_sleep_turn_off": "\u{30BF}\u{30A4}\u{30DE}\u{30FC}\u{3092}\u{30AA}\u{30D5}",
         "player_spotify_connect": "Spotify Connect \u{30C7}\u{30D0}\u{30A4}\u{30B9}",
         "player_open_native": "\u{6A19}\u{6E96}\u{30D7}\u{30EC}\u{30A4}\u{30E4}\u{30FC}\u{3092}\u{958B}\u{304F}",
+        "player_playing_next": "\u{6B21}\u{306B}\u{518D}\u{751F}",
+        "player_queue_empty": "\u{6B21}\u{306B}\u{518D}\u{751F}\u{3059}\u{308B}\u{66F2}\u{304C}\u{3042}\u{308A}\u{307E}\u{305B}\u{3093}",
+        "player_manage_full_queue": "\u{30AD}\u{30E5}\u{30FC}\u{3092}\u{7DE8}\u{96C6}",
     ]
 
     private static let builtIn_ko: [String: String] = [
@@ -373,6 +382,9 @@ class BundleHelper {
         "player_sleep_turn_off": "\u{D0C0}\u{C774}\u{BA38} \u{B044}\u{AE30}",
         "player_spotify_connect": "Spotify Connect \u{AE30}\u{AE30}",
         "player_open_native": "\u{AE30}\u{BCF8} \u{D50C}\u{B808}\u{C774}\u{C5B4} \u{C5F4}\u{AE30}",
+        "player_playing_next": "\u{B2E4}\u{C74C} \u{C7AC}\u{C0DD} \u{BAA9}\u{B85D}",
+        "player_queue_empty": "\u{B300}\u{AE30} \u{C911}\u{C778} \u{ACE1}\u{C774} \u{C5C6}\u{C2B5}\u{B2C8}\u{B2E4}",
+        "player_manage_full_queue": "\u{C804}\u{CCB4} \u{C7AC}\u{C0DD} \u{BAA9}\u{B85D} \u{AD00}\u{B9AC}",
     ]
 
     private static let builtInStrings: [String: String] = [
@@ -400,6 +412,9 @@ class BundleHelper {
         "player_sleep_turn_off": "Turn off timer",
         "player_spotify_connect": "Spotify Connect Devices",
         "player_open_native": "Open Original Player",
+        "player_playing_next": "Playing Next",
+        "player_queue_empty": "Nothing queued next",
+        "player_manage_full_queue": "Manage Full Queue",
     ]
     
     func resolveConfiguration() throws -> ResolveConfiguration {

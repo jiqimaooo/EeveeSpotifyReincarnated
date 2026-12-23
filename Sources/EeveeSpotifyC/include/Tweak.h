@@ -8,6 +8,7 @@ void EeveeSBInvokeSeekDouble(id target, SEL selector, double argument);
 void EeveeSBInvokeSeekInteger(id target, SEL selector, long long argument);
 BOOL EeveeInvokeSeekEsperanto(id target, double positionSeconds);
 BOOL EeveeInvokeSkipEsperanto(id target, BOOL nextTrack);
+BOOL EeveeInvokeSkipToTrackEsperanto(id target, id track);
 BOOL EeveeInvokeSetPausedEsperanto(id target, BOOL paused);
 BOOL EeveeInvokeSetShufflingEsperanto(id target, BOOL shuffling);
 BOOL EeveeInvokeSetRepeatEsperanto(id target, NSInteger repeatMode);
