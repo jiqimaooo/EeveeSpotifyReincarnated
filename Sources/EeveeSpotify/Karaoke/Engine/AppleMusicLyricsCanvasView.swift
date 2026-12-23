@@ -104,6 +104,8 @@ final class AppleMusicLyricsCanvasView: UIView, UIGestureRecognizerDelegate {
 
     private let contentContainer = UIView()
     private let edgeMaskLayer = CAGradientLayer()
+    private var topMaskInset: CGFloat = 0
+    private var bottomMaskInset: CGFloat = 0
 
     private var lyrics: KaraokeLyricsDto?
     private var timeline: [AppleMusicTimelineItem] = []
@@ -352,7 +354,21 @@ final class AppleMusicLyricsCanvasView: UIView, UIGestureRecognizerDelegate {
         let focus = AppleMusicLyricTimeline.focus(at: currentMs, in: timeline)
         currentFocusIndex = focus.primaryIndex
         activeIndices = focus.activeIndices
-        recomputeAllTargetPositions(snap: true, previousFocus: nil)
+        recomputeAllTargetPositions(snap: true, previousFocus: nil, disableCascadeDelay: true)
+        applySnappedRowFrames(currentMs: currentMs)
+    }
+
+    /// Smoothly adjusts the top/bottom transparent edge fade zones (in points) so floating host chrome
+    /// never overlaps blurred edge lyrics, then expands seamlessly to full-bleed when chrome auto-hides.
+    func setEdgeFadeInsets(top: CGFloat, bottom: CGFloat, animated: Bool) {
+        let clampedTop = max(0, top)
+        let clampedBottom = max(0, bottom)
+        guard abs(clampedTop - topMaskInset) > 0.5 || abs(clampedBottom - bottomMaskInset) > 0.5 else {
+            return
+        }
+        topMaskInset = clampedTop
+        bottomMaskInset = clampedBottom
+        applyEdgeMaskLocations(animated: animated)
     }
 
     // MARK: - Setup
@@ -360,8 +376,10 @@ final class AppleMusicLyricsCanvasView: UIView, UIGestureRecognizerDelegate {
     private func setupEdgeFadeMask() {
         edgeMaskLayer.colors = [
             UIColor.clear.cgColor,
+            UIColor.clear.cgColor,
             UIColor.black.cgColor,
             UIColor.black.cgColor,
+            UIColor.clear.cgColor,
             UIColor.clear.cgColor,
         ]
         edgeMaskLayer.startPoint = CGPoint(x: 0.5, y: 0.0)
@@ -373,10 +391,46 @@ final class AppleMusicLyricsCanvasView: UIView, UIGestureRecognizerDelegate {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         edgeMaskLayer.frame = bounds
-        // Canvas is already physically clipped between topHeader and bottomControls;
-        // apply clean soft fade solely at the canvas's own top and bottom edges.
-        edgeMaskLayer.locations = [0.0, 0.085, 0.87, 1.0]
         CATransaction.commit()
+        applyEdgeMaskLocations(animated: false)
+    }
+
+    private func applyEdgeMaskLocations(animated: Bool) {
+        let h = max(120, bounds.height)
+        let topClear = min(0.32, Double(topMaskInset / h))
+        let topFadeSpan = topMaskInset > 1 ? min(0.08, Double(44.0 / h)) : 0.085
+        let topOpaque = min(0.45, topClear + topFadeSpan)
+
+        let bottomClear = min(0.28, Double(bottomMaskInset / h))
+        let bottomFadeSpan = bottomMaskInset > 1 ? min(0.08, Double(46.0 / h)) : 0.13
+        let bottomOpaque = max(topOpaque + 0.08, 1.0 - bottomClear - bottomFadeSpan)
+        let bottomEnd = max(bottomOpaque + 0.01, 1.0 - bottomClear)
+
+        let targetLocations: [NSNumber] = [
+            NSNumber(value: 0.0),
+            NSNumber(value: topClear),
+            NSNumber(value: topOpaque),
+            NSNumber(value: bottomOpaque),
+            NSNumber(value: bottomEnd),
+            NSNumber(value: 1.0),
+        ]
+
+        if animated, let currentLocations = edgeMaskLayer.presentation()?.locations ?? edgeMaskLayer.locations {
+            let anim = CABasicAnimation(keyPath: "locations")
+            anim.fromValue = currentLocations
+            anim.toValue = targetLocations
+            anim.duration = 0.36
+            anim.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            edgeMaskLayer.removeAnimation(forKey: "eeveeEdgeMaskLocations")
+            edgeMaskLayer.locations = targetLocations
+            edgeMaskLayer.add(anim, forKey: "eeveeEdgeMaskLocations")
+        } else {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            edgeMaskLayer.removeAnimation(forKey: "eeveeEdgeMaskLocations")
+            edgeMaskLayer.locations = targetLocations
+            CATransaction.commit()
+        }
     }
 
     private func setupGestures() {

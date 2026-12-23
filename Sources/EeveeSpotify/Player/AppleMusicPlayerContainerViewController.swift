@@ -16,12 +16,6 @@ final class AppleMusicPlayerContainerViewController: UIViewController {
     private let topDismissArea = UIView()
     private let grabberView = UIView()
 
-    // Subtle top/bottom legibility scrims shown only when lyrics chrome is floating over full-screen lyrics.
-    private let lyricsTopScrimView = UIView()
-    private let lyricsTopScrimLayer = CAGradientLayer()
-    private let lyricsBottomScrimView = UIView()
-    private let lyricsBottomScrimLayer = CAGradientLayer()
-
     // MARK: - Shared Hero Elements (morph continuously between .nowPlaying and compact header in .lyrics / .queue)
     private let artworkShadowContainer = UIView()
     private let artworkImageView = UIImageView()
@@ -222,14 +216,19 @@ final class AppleMusicPlayerContainerViewController: UIViewController {
         }
 
         isAnimatingMode = true
+        let shellCenter = CGPoint(x: cardShellView.bounds.midX, y: cardShellView.bounds.midY)
         if targetMode == .lyrics {
+            lyricsContainerView.transform = .identity
+            lyricsContainerView.bounds = cardShellView.bounds
+            lyricsContainerView.center = shellCenter
             lyricsContainerView.isHidden = false
             lyricsContainerView.alpha = 0
-            lyricsContainerView.transform = CGAffineTransform(translationX: 0, y: 24)
+            lyricsContainerView.transform = CGAffineTransform(translationX: 0, y: 16)
         } else if targetMode == .queue {
+            queueView.transform = .identity
             queueView.isHidden = false
             queueView.alpha = 0
-            queueView.transform = CGAffineTransform(translationX: 0, y: 24)
+            queueView.transform = CGAffineTransform(translationX: 0, y: 18)
         } else {
             controlsLayer.isHidden = false
         }
@@ -239,16 +238,16 @@ final class AppleMusicPlayerContainerViewController: UIViewController {
             setHeroChromeInteractionEnabled(true)
         }
 
-        let animator = UIViewPropertyAnimator(duration: 0.50, dampingRatio: 0.86) {
+        let animator = UIViewPropertyAnimator(duration: 0.48, dampingRatio: 0.88) {
             self.layoutAllElements(for: targetMode)
             self.applyModeVisuals(for: targetMode)
             self.applyHeroChromeOpacity(visible: true)
             self.lyricsContainerView.transform = (targetMode == .lyrics)
                 ? .identity
-                : CGAffineTransform(translationX: 0, y: 20)
+                : CGAffineTransform(translationX: 0, y: 14)
             self.queueView.transform = (targetMode == .queue)
                 ? .identity
-                : CGAffineTransform(translationX: 0, y: 20)
+                : CGAffineTransform(translationX: 0, y: 16)
         }
         animator.addCompletion { [weak self] _ in
             guard let self else { return }
@@ -370,10 +369,6 @@ final class AppleMusicPlayerContainerViewController: UIViewController {
         moreButton.alpha = alpha
         bottomToolbar.alpha = alpha
         grabberView.alpha = (mode == .lyrics && !visible) ? 0.22 : 1.0
-
-        let scrimAlpha: CGFloat = (mode == .lyrics && visible) ? 1.0 : 0.0
-        lyricsTopScrimView.alpha = scrimAlpha
-        lyricsBottomScrimView.alpha = scrimAlpha
     }
 
     private func applyLyricsChromeOffsets(visible: Bool) {
@@ -423,33 +418,6 @@ final class AppleMusicPlayerContainerViewController: UIViewController {
         controlsLayer.backgroundColor = .clear
         controlsLayer.isHidden = (mode != .nowPlaying)
         cardShellView.addSubview(controlsLayer)
-
-        // Subtle scrims appear behind top compact header & bottom toolbar only when lyrics chrome is shown.
-        lyricsTopScrimView.isUserInteractionEnabled = false
-        lyricsTopScrimView.alpha = 0
-        lyricsTopScrimLayer.startPoint = CGPoint(x: 0.5, y: 0.0)
-        lyricsTopScrimLayer.endPoint = CGPoint(x: 0.5, y: 1.0)
-        lyricsTopScrimLayer.colors = [
-            UIColor.black.withAlphaComponent(0.42).cgColor,
-            UIColor.black.withAlphaComponent(0.24).cgColor,
-            UIColor.clear.cgColor,
-        ]
-        lyricsTopScrimLayer.locations = [0.0, 0.65, 1.0]
-        lyricsTopScrimView.layer.addSublayer(lyricsTopScrimLayer)
-        cardShellView.addSubview(lyricsTopScrimView)
-
-        lyricsBottomScrimView.isUserInteractionEnabled = false
-        lyricsBottomScrimView.alpha = 0
-        lyricsBottomScrimLayer.startPoint = CGPoint(x: 0.5, y: 0.0)
-        lyricsBottomScrimLayer.endPoint = CGPoint(x: 0.5, y: 1.0)
-        lyricsBottomScrimLayer.colors = [
-            UIColor.clear.cgColor,
-            UIColor.black.withAlphaComponent(0.24).cgColor,
-            UIColor.black.withAlphaComponent(0.42).cgColor,
-        ]
-        lyricsBottomScrimLayer.locations = [0.0, 0.40, 1.0]
-        lyricsBottomScrimView.layer.addSublayer(lyricsBottomScrimLayer)
-        cardShellView.addSubview(lyricsBottomScrimView)
 
         topDismissArea.backgroundColor = .clear
         cardShellView.addSubview(topDismissArea)
@@ -618,9 +586,14 @@ final class AppleMusicPlayerContainerViewController: UIViewController {
         let contentW = max(200, bounds.width - horizontalPad * 2)
 
         cardShellView.frame = bounds
+        let shellCenter = CGPoint(x: cardShellView.bounds.midX, y: cardShellView.bounds.midY)
         backgroundView.frame = cardShellView.bounds
-        controlsLayer.frame = cardShellView.bounds
-        lyricsContainerView.frame = cardShellView.bounds
+        // Always position transform-animated stage containers via bounds+center so UIKit never
+        // counter-shifts center.y while a translation transform is active.
+        controlsLayer.bounds = cardShellView.bounds
+        controlsLayer.center = shellCenter
+        lyricsContainerView.bounds = cardShellView.bounds
+        lyricsContainerView.center = shellCenter
 
         let grabberAreaH: CGFloat = 28
         topDismissArea.frame = CGRect(x: 0, y: safeTop, width: bounds.width, height: grabberAreaH + 14)
@@ -628,14 +601,14 @@ final class AppleMusicPlayerContainerViewController: UIViewController {
 
         let toolbarH: CGFloat = 54
         let toolbarBottomPad = max(12, safeBottom + 4)
-        let savedToolbarTransform = bottomToolbar.transform
-        bottomToolbar.transform = .identity
-        bottomToolbar.frame = CGRect(
+        let toolbarRect = CGRect(
             x: horizontalPad,
             y: bounds.height - toolbarBottomPad - toolbarH,
             width: contentW,
             height: toolbarH
         )
+        bottomToolbar.bounds = CGRect(origin: .zero, size: toolbarRect.size)
+        bottomToolbar.center = CGPoint(x: toolbarRect.midX, y: toolbarRect.midY)
         let toolW: CGFloat = 40
         let toolH: CGFloat = 36
         let thirdW = contentW / 3.0
@@ -643,24 +616,13 @@ final class AppleMusicPlayerContainerViewController: UIViewController {
         outputButton.frame = CGRect(x: thirdW * 1.5 - toolW * 0.5, y: 2, width: toolW, height: toolH)
         outputNameLabel.frame = CGRect(x: thirdW * 0.78, y: toolH + 2, width: thirdW * 1.44, height: 15)
         queueButton.frame = CGRect(x: thirdW * 2.5 - toolW * 0.5, y: 2, width: toolW, height: toolH)
-        bottomToolbar.transform = savedToolbarTransform
 
-        // Scrim frames for immersive lyrics header/footer legibility.
-        let topScrimH = safeTop + grabberAreaH + 4 + 52 + 28
-        lyricsTopScrimView.frame = CGRect(x: 0, y: 0, width: bounds.width, height: topScrimH)
-        lyricsTopScrimLayer.frame = lyricsTopScrimView.bounds
-
-        let bottomScrimH = toolbarBottomPad + toolbarH + 36
-        lyricsBottomScrimView.frame = CGRect(x: 0, y: bounds.height - bottomScrimH, width: bounds.width, height: bottomScrimH)
-        lyricsBottomScrimLayer.frame = lyricsBottomScrimView.bounds
-
-        // Queue container sits cleanly between compact header and bottom toolbar.
+        // Queue container sits cleanly between compact header and bottom toolbar (positioned via bounds+center).
         let queueTop = safeTop + grabberAreaH + 4 + 52 + 12
         let queueBottom = bounds.height - toolbarBottomPad - toolbarH - 8
-        let savedQueueTransform = queueView.transform
-        queueView.transform = .identity
-        queueView.frame = CGRect(x: 0, y: queueTop, width: bounds.width, height: max(140, queueBottom - queueTop))
-        queueView.transform = savedQueueTransform
+        let queueRect = CGRect(x: 0, y: queueTop, width: bounds.width, height: max(140, queueBottom - queueTop))
+        queueView.bounds = CGRect(origin: .zero, size: queueRect.size)
+        queueView.center = CGPoint(x: queueRect.midX, y: queueRect.midY)
 
         let actionBtnSize: CGFloat = 34
         let actionGap: CGFloat = 8
