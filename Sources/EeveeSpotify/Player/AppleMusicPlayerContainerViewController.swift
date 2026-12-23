@@ -25,8 +25,8 @@ final class AppleMusicPlayerContainerViewController: UIViewController {
     private let titleLabel = UILabel()
     private let explicitBadge = UILabel()
     private let artistButton = UIButton(type: .system)
-    private let likeButton = AppleMusicIconPillButton(shape: .circle, restingFillColor: UIColor.white.withAlphaComponent(0.14))
-    private let moreButton = AppleMusicIconPillButton(shape: .circle, restingFillColor: UIColor.white.withAlphaComponent(0.14))
+    private let likeButton = AppleMusicIconPillButton(shape: .circle, restingFillColor: .clear)
+    private let moreButton = AppleMusicIconPillButton(shape: .circle, restingFillColor: .clear)
 
     // MARK: - Now Playing Controls Layer
     private let controlsLayer = UIView()
@@ -258,23 +258,23 @@ final class AppleMusicPlayerContainerViewController: UIViewController {
         // Shared Hero Artwork
         artworkShadowContainer.backgroundColor = .clear
         artworkShadowContainer.layer.shadowColor = UIColor.black.cgColor
-        artworkShadowContainer.layer.shadowOpacity = 0.52
-        artworkShadowContainer.layer.shadowRadius = 32
-        artworkShadowContainer.layer.shadowOffset = CGSize(width: 0, height: 20)
+        artworkShadowContainer.layer.shadowOpacity = 0.42
+        artworkShadowContainer.layer.shadowRadius = 36
+        artworkShadowContainer.layer.shadowOffset = CGSize(width: 0, height: 18)
         cardShellView.addSubview(artworkShadowContainer)
 
         artworkImageView.contentMode = .scaleAspectFill
         artworkImageView.clipsToBounds = true
         artworkImageView.backgroundColor = UIColor(white: 0.14, alpha: 1.0)
         artworkImageView.layer.cornerCurve = .continuous
-        artworkImageView.layer.cornerRadius = 12
+        artworkImageView.layer.cornerRadius = 11
         artworkImageView.isUserInteractionEnabled = true
         artworkShadowContainer.addSubview(artworkImageView)
 
-        artworkHairlineBorder.borderColor = UIColor.white.withAlphaComponent(0.14).cgColor
+        artworkHairlineBorder.borderColor = UIColor.white.withAlphaComponent(0.08).cgColor
         artworkHairlineBorder.borderWidth = 0.5
         artworkHairlineBorder.cornerCurve = .continuous
-        artworkHairlineBorder.cornerRadius = 12
+        artworkHairlineBorder.cornerRadius = 11
         artworkImageView.layer.addSublayer(artworkHairlineBorder)
 
         // Shared Hero Metadata with crisp pure white typography and subtle trailing fade mask
@@ -308,14 +308,14 @@ final class AppleMusicPlayerContainerViewController: UIViewController {
         artistButton.titleLabel?.lineBreakMode = .byTruncatingTail
         cardShellView.addSubview(artistButton)
 
-        likeButton.setSymbol("heart", pointSize: 13.5, weight: .semibold)
-        likeButton.inactiveTintColor = UIColor.white.withAlphaComponent(0.92)
-        likeButton.activeTintColor = UIColor(red: 1.0, green: 0.24, blue: 0.38, alpha: 1.0)
-        likeButton.activeFillColor = UIColor.white.withAlphaComponent(0.18)
+        likeButton.setSymbol("heart", pointSize: 19.5, weight: .medium)
+        likeButton.inactiveTintColor = UIColor.white.withAlphaComponent(0.90)
+        likeButton.activeTintColor = .white
+        likeButton.activeFillColor = .clear
         cardShellView.addSubview(likeButton)
 
-        moreButton.setSymbol("ellipsis", pointSize: 13.5, weight: .bold)
-        moreButton.inactiveTintColor = UIColor.white.withAlphaComponent(0.94)
+        moreButton.setSymbol("ellipsis", pointSize: 19.5, weight: .semibold)
+        moreButton.inactiveTintColor = UIColor.white.withAlphaComponent(0.90)
         moreButton.button.showsMenuAsPrimaryAction = true
         cardShellView.addSubview(moreButton)
 
@@ -324,34 +324,34 @@ final class AppleMusicPlayerContainerViewController: UIViewController {
 
         let timeFont = UIFont.monospacedDigitSystemFont(ofSize: 12, weight: .semibold)
         elapsedLabel.font = timeFont
-        elapsedLabel.textColor = UIColor.white.withAlphaComponent(0.54)
+        elapsedLabel.textColor = UIColor.white.withAlphaComponent(0.48)
         elapsedLabel.textAlignment = .left
         elapsedLabel.text = "0:00"
         controlsLayer.addSubview(elapsedLabel)
 
         statusPillContainer.backgroundColor = UIColor.white.withAlphaComponent(0.14)
         statusPillContainer.layer.cornerCurve = .continuous
-        statusPillContainer.layer.cornerRadius = 8.5
+        statusPillContainer.layer.cornerRadius = 5.5
         statusPillContainer.isHidden = true
         controlsLayer.addSubview(statusPillContainer)
 
-        statusPillLabel.font = .systemFont(ofSize: 10.5, weight: .bold)
-        statusPillLabel.textColor = UIColor.white.withAlphaComponent(0.84)
+        statusPillLabel.font = .systemFont(ofSize: 10.5, weight: .semibold)
+        statusPillLabel.textColor = UIColor.white.withAlphaComponent(0.68)
         statusPillLabel.textAlignment = .center
         statusPillLabel.lineBreakMode = .byTruncatingTail
         statusPillContainer.addSubview(statusPillLabel)
 
         remainingLabel.font = timeFont
-        remainingLabel.textColor = UIColor.white.withAlphaComponent(0.54)
+        remainingLabel.textColor = UIColor.white.withAlphaComponent(0.48)
         remainingLabel.textAlignment = .right
         remainingLabel.text = "-0:00"
         controlsLayer.addSubview(remainingLabel)
 
         // Transport Controls Row
-        shuffleButton.setSymbol("shuffle", pointSize: 16.5, weight: .semibold)
-        shuffleButton.inactiveTintColor = UIColor.white.withAlphaComponent(0.54)
+        shuffleButton.setSymbol("shuffle", pointSize: 15.5, weight: .semibold)
+        shuffleButton.inactiveTintColor = UIColor.white.withAlphaComponent(0.40)
         shuffleButton.activeTintColor = .white
-        shuffleButton.activeFillColor = UIColor.white.withAlphaComponent(0.22)
+        shuffleButton.activeFillColor = UIColor.white.withAlphaComponent(0.20)
         controlsLayer.addSubview(shuffleButton)
 
         prevButton.setSymbol("backward.fill", pointSize: 31, weight: .bold)
@@ -363,10 +363,10 @@ final class AppleMusicPlayerContainerViewController: UIViewController {
         nextButton.setSymbol("forward.fill", pointSize: 31, weight: .bold)
         controlsLayer.addSubview(nextButton)
 
-        repeatButton.setSymbol("repeat", pointSize: 16.5, weight: .semibold)
-        repeatButton.inactiveTintColor = UIColor.white.withAlphaComponent(0.54)
+        repeatButton.setSymbol("repeat", pointSize: 15.5, weight: .semibold)
+        repeatButton.inactiveTintColor = UIColor.white.withAlphaComponent(0.40)
         repeatButton.activeTintColor = .white
-        repeatButton.activeFillColor = UIColor.white.withAlphaComponent(0.22)
+        repeatButton.activeFillColor = UIColor.white.withAlphaComponent(0.20)
         controlsLayer.addSubview(repeatButton)
 
         // Volume Bar
@@ -437,8 +437,8 @@ final class AppleMusicPlayerContainerViewController: UIViewController {
         outputNameLabel.frame = CGRect(x: thirdW * 0.78, y: toolH + 2, width: thirdW * 1.44, height: 15)
         queueButton.frame = CGRect(x: thirdW * 2.5 - toolW * 0.5, y: 2, width: toolW, height: toolH)
 
-        let actionBtnSize: CGFloat = 30
-        let actionGap: CGFloat = 10
+        let actionBtnSize: CGFloat = 34
+        let actionGap: CGFloat = 8
 
         if targetMode == .nowPlaying {
             let side = CGFloat(AppleMusicPlayerPolicy.artworkSideLength(
@@ -447,13 +447,13 @@ final class AppleMusicPlayerContainerViewController: UIViewController {
             ))
             let controlsBlockH: CGFloat = 236
             let metadataBlockH: CGFloat = 56
-            let topLimit = safeTop + grabberAreaH + 8
+            let topLimit = safeTop + grabberAreaH + 12
             let bottomLimit = bottomToolbar.frame.minY - 12
             let availableH = max(side + metadataBlockH + controlsBlockH, bottomLimit - topLimit)
             let extraSpace = max(0, availableH - (side + metadataBlockH + controlsBlockH))
-            let artTopGap = min(28, extraSpace * 0.28)
-            let artToMetaGap = min(36, max(18, extraSpace * 0.36))
-            let metaToControlsGap = min(24, max(12, extraSpace * 0.22))
+            let artTopGap = min(32, extraSpace * 0.30)
+            let artToMetaGap = min(38, max(20, extraSpace * 0.36))
+            let metaToControlsGap = min(22, max(12, extraSpace * 0.20))
 
             let artFrame = CGRect(
                 x: (bounds.width - side) * 0.5,
@@ -464,14 +464,14 @@ final class AppleMusicPlayerContainerViewController: UIViewController {
             artworkShadowContainer.transform = .identity
             artworkShadowContainer.frame = artFrame
             artworkImageView.frame = artworkShadowContainer.bounds
-            artworkImageView.layer.cornerRadius = 12
+            artworkImageView.layer.cornerRadius = 11
             artworkHairlineBorder.frame = artworkImageView.bounds
-            artworkHairlineBorder.cornerRadius = 12
+            artworkHairlineBorder.cornerRadius = 11
             applyArtworkScale(playing: isPlayingVisual, forMode: .nowPlaying)
 
             let metaY = artFrame.maxY + artToMetaGap
-            moreButton.frame = CGRect(x: bounds.width - horizontalPad - actionBtnSize, y: metaY + 12, width: actionBtnSize, height: actionBtnSize)
-            likeButton.frame = CGRect(x: moreButton.frame.minX - actionGap - actionBtnSize, y: metaY + 12, width: actionBtnSize, height: actionBtnSize)
+            moreButton.frame = CGRect(x: bounds.width - horizontalPad - actionBtnSize + 4, y: metaY + 9, width: actionBtnSize, height: actionBtnSize)
+            likeButton.frame = CGRect(x: moreButton.frame.minX - actionGap - actionBtnSize, y: metaY + 9, width: actionBtnSize, height: actionBtnSize)
 
             let textMaxW = max(100, likeButton.frame.minX - horizontalPad - 12)
             titleLabel.font = .systemFont(ofSize: 22, weight: .bold)
@@ -677,7 +677,7 @@ final class AppleMusicPlayerContainerViewController: UIViewController {
             initialSpringVelocity: 0.3,
             options: [.allowUserInteraction, .beginFromCurrentState]
         ) {
-            let color = UIColor.white.withAlphaComponent(active ? 0.94 : 0.54)
+            let color = UIColor.white.withAlphaComponent(active ? 0.94 : 0.48)
             self.elapsedLabel.textColor = color
             self.remainingLabel.textColor = color
             self.layoutAllElements(for: self.mode)
@@ -1107,9 +1107,10 @@ final class AppleMusicPlayerContainerViewController: UIViewController {
     }
 
     private func updateLikeButtonVisual(animated: Bool) {
-        let symbol = (hasKnownSavedState && isSavedTrack) ? "heart.fill" : "heart"
-        likeButton.setSymbol(symbol, pointSize: 13.5, weight: .semibold)
-        likeButton.isSelectedState = hasKnownSavedState && isSavedTrack
+        let isSaved = hasKnownSavedState && isSavedTrack
+        let symbol = isSaved ? "heart.fill" : "heart"
+        likeButton.setSymbol(symbol, pointSize: 19.5, weight: isSaved ? .semibold : .medium)
+        likeButton.isSelectedState = isSaved
         likeButton.alpha = (currentTrackId != nil && EeveeCollectionCanMutateSavedState()) ? 1.0 : 0.55
     }
 
@@ -1141,20 +1142,26 @@ final class AppleMusicPlayerContainerViewController: UIViewController {
 
     private func updateAudioOutputDisplay() {
         let output = AVAudioSession.sharedInstance().currentRoute.outputs.first
-        let portName = output?.portName ?? "iPhone"
+        let portName = output?.portName ?? ""
         let portType = output?.portType
         let symbol: String
+        let showExternalName: Bool
         if portType == .airPlay {
             symbol = "airplayaudio"
+            showExternalName = true
         } else if portType == .bluetoothA2DP || portType == .bluetoothHFP || portType == .bluetoothLE || portType == .headphones {
             symbol = "headphones"
+            showExternalName = true
         } else if portType == .carAudio {
             symbol = "car.fill"
+            showExternalName = true
         } else {
             symbol = "airplayaudio"
+            showExternalName = false
         }
         outputButton.setSymbol(symbol, pointSize: 19.5, weight: .semibold)
-        outputNameLabel.text = portName
+        outputNameLabel.text = showExternalName ? portName : nil
+        outputNameLabel.isHidden = !showExternalName || portName.isEmpty
     }
 
     private func updateStatusPill() {

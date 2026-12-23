@@ -458,8 +458,8 @@ final class AppleMusicFluidBackgroundView: UIView {
                     time: t,
                     crossfade: smoothMix,
                     aspectRatio: aspect,
-                    saturation: 1.60,
-                    maxLuminance: 0.32
+                    saturation: 1.12,
+                    maxLuminance: 0.27
                 )
                 encoder.setFragmentTexture(prevTex, index: 0)
                 encoder.setFragmentTexture(currTex, index: 1)
@@ -499,9 +499,9 @@ final class AppleMusicFluidBackgroundView: UIView {
                 encoder.setFragmentBytes(&params, length: MemoryLayout<KawaseParamsMirror>.stride, index: 0)
             }
 
-            // Pass 5: Present to screen with subtle edge shading + dithering
+            // Pass 5: Present to screen with Apple Music-style top-to-bottom velvet depth + dithering
             if let encoder = commandBuffer.makeRenderCommandEncoder(descriptor: presentPassDesc) {
-                var params = PresentParamsMirror(time: t, vignetteStrength: 0.25, dimAmount: dim)
+                var params = PresentParamsMirror(time: t, vignetteStrength: 0.22, dimAmount: dim)
                 encoder.setRenderPipelineState(presentPipeline)
                 encoder.setFragmentTexture(tex128, index: 0)
                 encoder.setFragmentBytes(&params, length: MemoryLayout<PresentParamsMirror>.stride, index: 0)
@@ -740,15 +740,31 @@ final class AppleMusicFluidBackgroundView: UIView {
             color = mix(float3(luma), color, params.saturation);
             color = max(color, 0.0);
 
-            color = pow(clamp(color, 0.0, 1.0), float3(1.22));
-            color *= 0.88;
+            // Softly tame neon single-channel chroma (e.g. vivid red/blue covers) into Apple Music velvet tones.
+            float maxC = max(color.r, max(color.g, color.b));
+            float minC = min(color.r, min(color.g, color.b));
+            float chroma = maxC - minC;
+            if (chroma > 0.38) {
+                float tame = clamp((chroma - 0.38) * 0.42, 0.0, 0.26);
+                float neutral = mix(luma, maxC * 0.55, 0.45);
+                color = mix(color, float3(neutral), tame);
+            }
 
+            color = pow(clamp(color, 0.0, 1.0), float3(1.18));
+            color *= 0.78;
+
+            // Clamp both perceptual luminance AND peak channel so vivid red/blue covers never glow neon.
+            float postMax = max(color.r, max(color.g, color.b));
+            if (postMax > 0.54) {
+                float targetPeak = 0.54 + (postMax - 0.54) * 0.16;
+                color *= targetPeak / max(postMax, 0.0001);
+            }
             float postLuma = dot(color, float3(0.2126, 0.7152, 0.0722));
             if (postLuma > params.maxLuminance) {
-                float target = params.maxLuminance + (postLuma - params.maxLuminance) * 0.25;
+                float target = params.maxLuminance + (postLuma - params.maxLuminance) * 0.22;
                 color *= target / max(postLuma, 0.0001);
-            } else if (postLuma < 0.055) {
-                color += float3(0.032, 0.036, 0.052) * (1.0 - postLuma / 0.055);
+            } else if (postLuma < 0.065) {
+                color += float3(0.036, 0.038, 0.050) * (1.0 - postLuma / 0.065);
             }
 
             return float4(clamp(color, 0.0, 1.0), 1.0);
@@ -795,8 +811,10 @@ final class AppleMusicFluidBackgroundView: UIView {
         ) {
             constexpr sampler s(coord::normalized, address::clamp_to_edge, filter::linear);
             float3 color = blurredTex.sample(s, in.uv).rgb;
-            float edgeFade = smoothstep(0.0, 0.25, in.uv.y) * smoothstep(1.0, 0.72, in.uv.y);
-            float shade = mix(1.0 - params.vignetteStrength, 1.0, edgeFade);
+            // Subtle Apple Music vertical gradient: richer upper canvas gently grounding darker toward the bottom controls.
+            float verticalDepth = mix(1.0, 0.68, smoothstep(0.18, 1.0, in.uv.y));
+            float topSoft = mix(0.88, 1.0, smoothstep(0.0, 0.16, in.uv.y));
+            float shade = mix(1.0, verticalDepth * topSoft, 0.65 + params.vignetteStrength * 0.6);
             color *= shade * (1.0 - params.dimAmount);
             float2 seed = in.position.xy + fract(params.time) * 17.0;
             float n1 = fract(sin(dot(seed, float2(12.9898, 78.233))) * 43758.5453);

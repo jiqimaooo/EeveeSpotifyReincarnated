@@ -68,8 +68,8 @@ enum AppleMusicPlayerPolicy {
     /// Computes a balanced square artwork edge for any iPhone or iPad viewport.
     static func artworkSideLength(containerWidth: Double, containerHeight: Double) -> Double {
         guard containerWidth > 0, containerHeight > 0 else { return 260.0 }
-        let horizontalBudget = max(180.0, containerWidth - 56.0)
-        let verticalBudget = max(180.0, containerHeight * 0.39)
+        let horizontalBudget = max(180.0, containerWidth - 62.0)
+        let verticalBudget = max(180.0, containerHeight * 0.375)
         return min(380.0, min(horizontalBudget, verticalBudget))
     }
 }

@@ -148,22 +148,34 @@ fragment float4 am_fluid_compose_fragment(
 
     float3 color = (c0 * w0 + c1 * w1 + c2 * w2 + c3 * w3) / wSum;
 
-    // Preserve vivid color richness and deepen contrast like Apple Music's dark atmospheric backdrop.
+    // Preserve rich color tone without over-saturating vivid red/blue covers into neon glow.
     float luma = dot(color, float3(0.2126, 0.7152, 0.0722));
     color = mix(float3(luma), color, params.saturation);
     color = max(color, 0.0);
 
-    // Subtle S-curve contrast lift (deeper shadows, glowing color pools).
-    color = pow(clamp(color, 0.0, 1.0), float3(1.22));
-    color *= 0.88;
+    float maxC = max(color.r, max(color.g, color.b));
+    float minC = min(color.r, min(color.g, color.b));
+    float chroma = maxC - minC;
+    if (chroma > 0.38) {
+        float tame = clamp((chroma - 0.38) * 0.42, 0.0, 0.26);
+        float neutral = mix(luma, maxC * 0.55, 0.45);
+        color = mix(color, float3(neutral), tame);
+    }
 
-    // Gentle luminance ceiling so even bright white album covers stay rich & readable behind white text.
+    color = pow(clamp(color, 0.0, 1.0), float3(1.18));
+    color *= 0.78;
+
+    float postMax = max(color.r, max(color.g, color.b));
+    if (postMax > 0.54) {
+        float targetPeak = 0.54 + (postMax - 0.54) * 0.16;
+        color *= targetPeak / max(postMax, 0.0001);
+    }
     float postLuma = dot(color, float3(0.2126, 0.7152, 0.0722));
     if (postLuma > params.maxLuminance) {
-        float target = params.maxLuminance + (postLuma - params.maxLuminance) * 0.25;
+        float target = params.maxLuminance + (postLuma - params.maxLuminance) * 0.22;
         color *= target / max(postLuma, 0.0001);
-    } else if (postLuma < 0.055) {
-        color += float3(0.032, 0.036, 0.052) * (1.0 - postLuma / 0.055);
+    } else if (postLuma < 0.065) {
+        color += float3(0.036, 0.038, 0.050) * (1.0 - postLuma / 0.065);
     }
 
     return float4(clamp(color, 0.0, 1.0), 1.0);
@@ -213,9 +225,10 @@ fragment float4 am_present_fragment(
     constexpr sampler s(coord::normalized, address::clamp_to_edge, filter::linear);
     float3 color = blurredTex.sample(s, in.uv).rgb;
 
-    // Soft top/bottom shading for chrome legibility without dulling the center color pools.
-    float edgeFade = smoothstep(0.0, 0.22, in.uv.y) * smoothstep(1.0, 0.76, in.uv.y);
-    float shade = mix(1.0 - params.vignetteStrength, 1.0, edgeFade);
+    // Subtle Apple Music vertical gradient: richer upper canvas gently grounding darker toward the bottom controls.
+    float verticalDepth = mix(1.0, 0.68, smoothstep(0.18, 1.0, in.uv.y));
+    float topSoft = mix(0.88, 1.0, smoothstep(0.0, 0.16, in.uv.y));
+    float shade = mix(1.0, verticalDepth * topSoft, 0.65 + params.vignetteStrength * 0.6);
     color *= shade * (1.0 - params.dimAmount);
 
     // Triangular dithering eliminates 8-bit OLED banding on dark smooth gradients.
