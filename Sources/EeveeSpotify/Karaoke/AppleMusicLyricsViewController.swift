@@ -66,6 +66,22 @@ final class AppleMusicLyricsViewController: UIViewController {
         }
     }
 
+    var hostSafeTop: CGFloat = 0 {
+        didSet {
+            if abs(hostSafeTop - oldValue) > 0.5, isViewLoaded {
+                view.setNeedsLayout()
+            }
+        }
+    }
+
+    var hostSafeBottom: CGFloat = 0 {
+        didSet {
+            if abs(hostSafeBottom - oldValue) > 0.5, isViewLoaded {
+                view.setNeedsLayout()
+            }
+        }
+    }
+
     var onLyricsAvailabilityChanged: ((Bool) -> Void)?
     var onToggleHostChrome: (() -> Void)?
     var isHostChromeHidden: (() -> Bool)?
@@ -131,28 +147,41 @@ final class AppleMusicLyricsViewController: UIViewController {
     }
 
     /// Synchronizes the floating translate button and edge fade mask with the unified player's auto-hiding chrome.
-    func setEmbeddedChromeVisible(_ visible: Bool, animated: Bool) {
+    func setEmbeddedChromeVisible(
+        _ visible: Bool,
+        animated: Bool,
+        maskDuration: CFTimeInterval = 0.32,
+        maskDelay: TimeInterval = 0,
+        buttonDelay: TimeInterval = 0
+    ) {
         isHostChromeExternallyVisible = visible
         guard usesSharedBackdrop, isViewLoaded else { return }
-        applyEmbeddedEdgeMask(chromeVisible: visible, animated: animated)
+        updateEmbeddedChromeBoundsOnCanvas()
+        canvasView.setEmbeddedChromeMasked(
+            visible,
+            animated: animated,
+            duration: maskDuration,
+            delay: maskDelay
+        )
         if visible {
             if canShowTranslateControl {
-                setTranslateButtonVisible(true, animated: animated)
+                setTranslateButtonVisible(true, animated: animated, delay: buttonDelay)
             }
         } else {
-            setTranslateButtonVisible(false, animated: animated)
+            setTranslateButtonVisible(false, animated: animated, delay: 0)
         }
     }
 
-    private func applyEmbeddedEdgeMask(chromeVisible: Bool, animated: Bool) {
+    func cancelPendingChromeMaskAnimations() {
+        canvasView.cancelPendingEdgeMaskTransition()
+    }
+
+    private func updateEmbeddedChromeBoundsOnCanvas() {
         guard usesSharedBackdrop else { return }
-        if chromeVisible {
-            let topClear = max(0, customTopInset - canvasView.frame.minY)
-            let bottomClear = max(0, customBottomInset - max(8, view.safeAreaInsets.bottom))
-            canvasView.setEdgeFadeInsets(top: topClear, bottom: bottomClear, animated: animated)
-        } else {
-            canvasView.setEdgeFadeInsets(top: 0, bottom: 0, animated: animated)
-        }
+        let effectiveSafeBottom = max(view.safeAreaInsets.bottom, hostSafeBottom)
+        let headerClear = max(0, customTopInset - canvasView.frame.minY)
+        let footerClear = max(0, customBottomInset - max(8, effectiveSafeBottom))
+        canvasView.configureEmbeddedChromeBounds(headerBottomInset: headerClear, footerTopInset: footerClear)
     }
 
     /// Toggles the 120Hz lyrics display link when embedded inside the unified player container
@@ -167,7 +196,8 @@ final class AppleMusicLyricsViewController: UIViewController {
             updateTranslateButtonAppearance()
             view.layoutIfNeeded()
             syncTrackAndLyricsIfNeeded()
-            applyEmbeddedEdgeMask(chromeVisible: isHostChromeExternallyVisible, animated: false)
+            updateEmbeddedChromeBoundsOnCanvas()
+            canvasView.setEmbeddedChromeMasked(isHostChromeExternallyVisible, animated: false)
             // Snap immediately to the live timestamp before fade-in so frame 0 never jumps from a stale line.
             canvasView.snapToLivePosition()
             canvasView.startDisplayLink()
@@ -175,6 +205,7 @@ final class AppleMusicLyricsViewController: UIViewController {
                 setTranslateButtonVisible(true, animated: true)
             }
         } else {
+            canvasView.cancelPendingEdgeMaskTransition()
             canvasView.stopDisplayLink()
             setTranslateButtonVisible(false, animated: false)
         }
@@ -228,8 +259,8 @@ final class AppleMusicLyricsViewController: UIViewController {
 
         backgroundView?.frame = view.bounds
 
-        let safeTop = view.safeAreaInsets.top
-        let safeBottom = view.safeAreaInsets.bottom
+        let safeTop = usesSharedBackdrop ? max(view.safeAreaInsets.top, hostSafeTop) : view.safeAreaInsets.top
+        let safeBottom = usesSharedBackdrop ? max(view.safeAreaInsets.bottom, hostSafeBottom) : view.safeAreaInsets.bottom
 
         let canvasTop: CGFloat
         let canvasBottom: CGFloat
@@ -240,7 +271,7 @@ final class AppleMusicLyricsViewController: UIViewController {
             // top header and bottom toolbar never triggers a vertical layout jump.
             canvasTop = safeTop + 16
             canvasBottom = view.bounds.height - max(8, safeBottom)
-            btnBottomMargin = customBottomInset + 10
+            btnBottomMargin = customBottomInset + 4
         } else {
             // Generous invisible swipe-down strip at the top; visually only a slim subtle grabber pill.
             let topBarH: CGFloat = 34
@@ -265,10 +296,10 @@ final class AppleMusicLyricsViewController: UIViewController {
             width: view.bounds.width,
             height: max(120, canvasBottom - canvasTop)
         )
-        canvasView.updateViewportBoundsChanged(snap: !hasAppeared)
         if usesSharedBackdrop {
-            applyEmbeddedEdgeMask(chromeVisible: isHostChromeExternallyVisible, animated: false)
+            updateEmbeddedChromeBoundsOnCanvas()
         }
+        canvasView.updateViewportBoundsChanged(snap: !hasAppeared)
 
         let centerPt = CGPoint(x: view.bounds.midX, y: canvasView.frame.midY)
         loadingIndicator.center = centerPt
@@ -821,7 +852,7 @@ final class AppleMusicLyricsViewController: UIViewController {
         DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: item)
     }
 
-    private func setTranslateButtonVisible(_ visible: Bool, animated: Bool) {
+    private func setTranslateButtonVisible(_ visible: Bool, animated: Bool, delay: TimeInterval = 0) {
         let resolved = visible && canShowTranslateControl
         isTranslateButtonVisible = resolved
         if !resolved {
@@ -840,10 +871,10 @@ final class AppleMusicLyricsViewController: UIViewController {
 
         if animated {
             UIView.animate(
-                withDuration: resolved ? 0.26 : 0.30,
-                delay: 0,
-                usingSpringWithDamping: resolved ? 0.80 : 1.0,
-                initialSpringVelocity: resolved ? 0.5 : 0.0,
+                withDuration: resolved ? 0.26 : 0.28,
+                delay: resolved ? delay : 0,
+                usingSpringWithDamping: resolved ? 0.82 : 1.0,
+                initialSpringVelocity: resolved ? 0.45 : 0.0,
                 options: [.allowUserInteraction, .beginFromCurrentState],
                 animations: applyState
             )

@@ -104,8 +104,10 @@ final class AppleMusicLyricsCanvasView: UIView, UIGestureRecognizerDelegate {
 
     private let contentContainer = UIView()
     private let edgeMaskLayer = CAGradientLayer()
-    private var topMaskInset: CGFloat = 0
-    private var bottomMaskInset: CGFloat = 0
+    private var embeddedHeaderBottomInset: CGFloat = 0
+    private var embeddedFooterTopInset: CGFloat = 0
+    private var isEmbeddedChromeMasked: Bool = false
+    private var pendingEdgeMaskWorkItem: DispatchWorkItem?
 
     private var lyrics: KaraokeLyricsDto?
     private var timeline: [AppleMusicTimelineItem] = []
@@ -173,6 +175,8 @@ final class AppleMusicLyricsCanvasView: UIView, UIGestureRecognizerDelegate {
     }
 
     deinit {
+        pendingEdgeMaskWorkItem?.cancel()
+        pendingEdgeMaskWorkItem = nil
         for observer in lifecycleObservers {
             NotificationCenter.default.removeObserver(observer)
         }
@@ -358,17 +362,73 @@ final class AppleMusicLyricsCanvasView: UIView, UIGestureRecognizerDelegate {
         applySnappedRowFrames(currentMs: currentMs)
     }
 
-    /// Smoothly adjusts the top/bottom transparent edge fade zones (in points) so floating host chrome
-    /// never overlaps blurred edge lyrics, then expands seamlessly to full-bleed when chrome auto-hides.
-    func setEdgeFadeInsets(top: CGFloat, bottom: CGFloat, animated: Bool) {
-        let clampedTop = max(0, top)
-        let clampedBottom = max(0, bottom)
-        guard abs(clampedTop - topMaskInset) > 0.5 || abs(clampedBottom - bottomMaskInset) > 0.5 else {
-            return
+    /// Configures the static top/bottom host chrome clearance bounds (in canvas coordinates)
+    /// used whenever embedded player chrome is visible.
+    func configureEmbeddedChromeBounds(headerBottomInset: CGFloat, footerTopInset: CGFloat) {
+        let clampedHeader = max(0, headerBottomInset)
+        let clampedFooter = max(0, footerTopInset)
+        let changed = abs(clampedHeader - embeddedHeaderBottomInset) > 0.5
+            || abs(clampedFooter - embeddedFooterTopInset) > 0.5
+        embeddedHeaderBottomInset = clampedHeader
+        embeddedFooterTopInset = clampedFooter
+        guard changed else { return }
+        if isStaticLyricsMode && !rows.isEmpty {
+            recomputeAllTargetPositions(snap: true, previousFocus: nil, disableCascadeDelay: true)
+            applySnappedRowFrames(currentMs: 0)
         }
-        topMaskInset = clampedTop
-        bottomMaskInset = clampedBottom
-        applyEdgeMaskLocations(animated: animated)
+        if isEmbeddedChromeMasked && edgeMaskLayer.animation(forKey: "eeveeEdgeMaskLocations") == nil {
+            applyEdgeMaskLocations(animated: false)
+        }
+    }
+
+    func cancelPendingEdgeMaskTransition() {
+        pendingEdgeMaskWorkItem?.cancel()
+        pendingEdgeMaskWorkItem = nil
+    }
+
+    /// Smoothly restricts lyrics strictly below the host header and above the host footer while
+    /// controls are visible, then expands to full-bleed only once the artwork header fades away.
+    func setEmbeddedChromeMasked(
+        _ masked: Bool,
+        animated: Bool,
+        duration: CFTimeInterval = 0.32,
+        delay: TimeInterval = 0
+    ) {
+        pendingEdgeMaskWorkItem?.cancel()
+        pendingEdgeMaskWorkItem = nil
+
+        let applyNow = { [weak self] in
+            guard let self else { return }
+            self.isEmbeddedChromeMasked = masked
+            self.applyEdgeMaskLocations(animated: animated, duration: duration)
+        }
+
+        if animated && delay > 0.001 {
+            let item = DispatchWorkItem { [weak self] in
+                self?.pendingEdgeMaskWorkItem = nil
+                applyNow()
+            }
+            pendingEdgeMaskWorkItem = item
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: item)
+        } else {
+            applyNow()
+        }
+    }
+
+    private func currentEffectiveTopClear() -> CGFloat {
+        guard isEmbeddedChromeMasked else { return 0 }
+        if isStaticLyricsMode {
+            return embeddedHeaderBottomInset
+        }
+        // Keep lyrics strictly below the compact artwork header AND hide the previous line cleanly
+        // until the artwork header fades away, preventing half-clipped text beneath the artwork.
+        let hidePreviousLineY = max(0, focusAnchorY() - lineSpacing + 2)
+        return max(embeddedHeaderBottomInset, hidePreviousLineY)
+    }
+
+    private func currentEffectiveBottomClear() -> CGFloat {
+        guard isEmbeddedChromeMasked else { return 0 }
+        return embeddedFooterTopInset
     }
 
     // MARK: - Setup
@@ -377,8 +437,10 @@ final class AppleMusicLyricsCanvasView: UIView, UIGestureRecognizerDelegate {
         edgeMaskLayer.colors = [
             UIColor.clear.cgColor,
             UIColor.clear.cgColor,
+            UIColor.black.withAlphaComponent(0.45).cgColor,
             UIColor.black.cgColor,
             UIColor.black.cgColor,
+            UIColor.black.withAlphaComponent(0.45).cgColor,
             UIColor.clear.cgColor,
             UIColor.clear.cgColor,
         ]
@@ -392,34 +454,53 @@ final class AppleMusicLyricsCanvasView: UIView, UIGestureRecognizerDelegate {
         CATransaction.setDisableActions(true)
         edgeMaskLayer.frame = bounds
         CATransaction.commit()
-        applyEdgeMaskLocations(animated: false)
+        if edgeMaskLayer.animation(forKey: "eeveeEdgeMaskLocations") == nil {
+            applyEdgeMaskLocations(animated: false)
+        }
     }
 
-    private func applyEdgeMaskLocations(animated: Bool) {
+    private func applyEdgeMaskLocations(animated: Bool, duration: CFTimeInterval = 0.34) {
         let h = max(120, bounds.height)
-        let topClear = min(0.32, Double(topMaskInset / h))
-        let topFadeSpan = topMaskInset > 1 ? min(0.08, Double(44.0 / h)) : 0.085
-        let topOpaque = min(0.45, topClear + topFadeSpan)
+        let topClearPx = currentEffectiveTopClear()
+        let bottomClearPx = currentEffectiveBottomClear()
 
-        let bottomClear = min(0.28, Double(bottomMaskInset / h))
-        let bottomFadeSpan = bottomMaskInset > 1 ? min(0.08, Double(46.0 / h)) : 0.13
+        let topClear = min(0.36, Double(topClearPx / h))
+        let topFadeSpan: Double
+        if topClearPx > 1 {
+            let maxRoomToFocus = isStaticLyricsMode
+                ? 16.0
+                : max(14.0, Double(focusAnchorY() - topClearPx - 4.0))
+            topFadeSpan = min(0.06, Double(min(22.0, maxRoomToFocus)) / Double(h))
+        } else {
+            topFadeSpan = 0.085
+        }
+        let topMid = min(0.42, topClear + topFadeSpan * 0.52)
+        let topOpaque = min(0.46, topClear + topFadeSpan)
+
+        let bottomClear = min(0.28, Double(bottomClearPx / h))
+        let bottomFadeSpan = bottomClearPx > 1 ? min(0.075, Double(42.0 / h)) : 0.13
         let bottomOpaque = max(topOpaque + 0.08, 1.0 - bottomClear - bottomFadeSpan)
         let bottomEnd = max(bottomOpaque + 0.01, 1.0 - bottomClear)
+        let bottomMid = bottomOpaque + (bottomEnd - bottomOpaque) * 0.48
 
         let targetLocations: [NSNumber] = [
             NSNumber(value: 0.0),
             NSNumber(value: topClear),
+            NSNumber(value: topMid),
             NSNumber(value: topOpaque),
             NSNumber(value: bottomOpaque),
+            NSNumber(value: bottomMid),
             NSNumber(value: bottomEnd),
             NSNumber(value: 1.0),
         ]
 
-        if animated, let currentLocations = edgeMaskLayer.presentation()?.locations ?? edgeMaskLayer.locations {
+        if animated,
+           let currentLocations = edgeMaskLayer.presentation()?.locations ?? edgeMaskLayer.locations,
+           currentLocations.count == targetLocations.count {
             let anim = CABasicAnimation(keyPath: "locations")
             anim.fromValue = currentLocations
             anim.toValue = targetLocations
-            anim.duration = 0.36
+            anim.duration = max(0.08, duration)
             anim.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
             edgeMaskLayer.removeAnimation(forKey: "eeveeEdgeMaskLocations")
             edgeMaskLayer.locations = targetLocations
@@ -518,6 +599,7 @@ final class AppleMusicLyricsCanvasView: UIView, UIGestureRecognizerDelegate {
             activeIndices = []
             recomputeAllTargetPositions(snap: true, previousFocus: nil)
             applySnappedRowFrames(currentMs: 0)
+            applyEdgeMaskLocations(animated: false)
             return
         }
 
@@ -540,6 +622,7 @@ final class AppleMusicLyricsCanvasView: UIView, UIGestureRecognizerDelegate {
         recalculateVerticalStack()
         recomputeAllTargetPositions(snap: true, previousFocus: nil)
         applySnappedRowFrames(currentMs: initialMs)
+        applyEdgeMaskLocations(animated: false)
     }
 
     /// Synchronously applies exact bounds, centers, visibility, and initial blur/highlight
@@ -616,13 +699,14 @@ final class AppleMusicLyricsCanvasView: UIView, UIGestureRecognizerDelegate {
 
     private func focusAnchorY() -> CGFloat {
         if isStaticLyricsMode {
-            // Static plain-text lyrics start cleanly near the top of the viewport for comfortable reading.
-            return 24
+            // Keep static plain-text lyrics cleanly below the compact artwork header when embedded.
+            return max(24, embeddedHeaderBottomInset + 20)
         }
-        // Matches Apple Music's vertical reading zone (~19% into the lyrics viewport, leaving
-        // 1 softly blurred previous line visible above and 6-7 upcoming lines below).
+        // Matches Apple Music's vertical reading zone (~19% into the lyrics viewport) while ensuring
+        // the active line always sits cleanly below the compact artwork header on every screen size.
         let h = max(200, bounds.height)
-        return min(158, max(98, h * 0.19))
+        let minSafeAnchor = max(132, embeddedHeaderBottomInset + 38)
+        return min(168, max(minSafeAnchor, h * 0.19))
     }
 
     private func scrollOffsetForFocus(_ focusIndex: Int?) -> CGFloat {
@@ -922,6 +1006,16 @@ final class AppleMusicLyricsCanvasView: UIView, UIGestureRecognizerDelegate {
            pt.y >= bounds.height - 96 {
             onTapEmptySpace?()
             return
+        }
+        // While host chrome is visible, ignore taps in the masked-out header/footer zones
+        // so hidden lines behind the artwork header or bottom toolbar cannot accidentally seek.
+        if isEmbeddedChromeMasked {
+            let maskedTop = currentEffectiveTopClear()
+            let maskedBottom = bounds.height - currentEffectiveBottomClear()
+            if pt.y < maskedTop || pt.y > maskedBottom {
+                onTapEmptySpace?()
+                return
+            }
         }
         for (index, record) in rows.enumerated() {
             guard !record.view.isHidden else { continue }

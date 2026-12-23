@@ -68,6 +68,7 @@ final class AppleMusicPlayerContainerViewController: UIViewController {
     private var hasAppeared: Bool = false
     private var isLyricsChromeVisible: Bool = true
     private var lyricsChromeAutoHideWorkItem: DispatchWorkItem?
+    private var modeTransitionToken: UInt64 = 0
     private var displayLink: CADisplayLink?
     private var observers: [NSObjectProtocol] = []
     private let modeFeedback = UIImpactFeedbackGenerator(style: .medium)
@@ -177,7 +178,10 @@ final class AppleMusicPlayerContainerViewController: UIViewController {
     func switchMode(_ targetMode: AppleMusicPlayerMode, animated: Bool) {
         guard targetMode != mode else { return }
         let previousMode = mode
+        modeTransitionToken &+= 1
+        let transitionToken = modeTransitionToken
         cancelLyricsChromeAutoHide()
+        embeddedLyricsVC?.cancelPendingChromeMaskAnimations()
 
         if targetMode == .lyrics {
             ensureEmbeddedLyricsLoaded()
@@ -223,14 +227,15 @@ final class AppleMusicPlayerContainerViewController: UIViewController {
             lyricsContainerView.center = shellCenter
             lyricsContainerView.isHidden = false
             lyricsContainerView.alpha = 0
-            lyricsContainerView.transform = CGAffineTransform(translationX: 0, y: 16)
+            lyricsContainerView.transform = CGAffineTransform(translationX: 0, y: 12)
         } else if targetMode == .queue {
             queueView.transform = .identity
             queueView.isHidden = false
             queueView.alpha = 0
-            queueView.transform = CGAffineTransform(translationX: 0, y: 18)
+            queueView.transform = CGAffineTransform(translationX: 0, y: 14)
         } else {
             controlsLayer.isHidden = false
+            controlsLayer.alpha = 0
         }
 
         // Always restore full chrome visibility when leaving immersive lyrics or entering a new mode.
@@ -238,22 +243,78 @@ final class AppleMusicPlayerContainerViewController: UIViewController {
             setHeroChromeInteractionEnabled(true)
         }
 
-        let animator = UIViewPropertyAnimator(duration: 0.48, dampingRatio: 0.88) {
-            self.layoutAllElements(for: targetMode)
-            self.applyModeVisuals(for: targetMode)
-            self.applyHeroChromeOpacity(visible: true)
-            self.lyricsContainerView.transform = (targetMode == .lyrics)
-                ? .identity
-                : CGAffineTransform(translationX: 0, y: 14)
-            self.queueView.transform = (targetMode == .queue)
-                ? .identity
-                : CGAffineTransform(translationX: 0, y: 16)
+        // Stage 1: Fade outgoing content out promptly so flying hero artwork never collides with text.
+        if previousMode == .nowPlaying {
+            UIView.animate(
+                withDuration: 0.16,
+                delay: 0,
+                options: [.allowUserInteraction, .curveEaseOut, .beginFromCurrentState]
+            ) {
+                self.controlsLayer.alpha = 0.0
+            }
+        } else if previousMode == .lyrics {
+            UIView.animate(
+                withDuration: 0.16,
+                delay: 0,
+                options: [.allowUserInteraction, .curveEaseOut, .beginFromCurrentState]
+            ) {
+                self.lyricsContainerView.alpha = 0.0
+                self.lyricsContainerView.transform = CGAffineTransform(translationX: 0, y: 10)
+            }
+        } else if previousMode == .queue {
+            UIView.animate(
+                withDuration: 0.16,
+                delay: 0,
+                options: [.allowUserInteraction, .curveEaseOut, .beginFromCurrentState]
+            ) {
+                self.queueView.alpha = 0.0
+                self.queueView.transform = CGAffineTransform(translationX: 0, y: 12)
+            }
         }
+
+        // Stage 2: Morph shared hero artwork, metadata, and toolbar with spring physics.
+        let animator = UIViewPropertyAnimator(duration: 0.48, dampingRatio: 0.90) {
+            self.layoutAllElements(for: targetMode)
+            self.applyModeChromeVisuals(for: targetMode)
+            self.applyHeroChromeOpacity(visible: true)
+        }
+
+        // Stage 3: Fade incoming content in slightly after the artwork clears center stage so
+        // lyrics and queue strictly appear below the settled artwork header with zero overlap.
+        if targetMode == .lyrics {
+            UIView.animate(
+                withDuration: 0.30,
+                delay: 0.14,
+                options: [.allowUserInteraction, .curveEaseOut, .beginFromCurrentState]
+            ) {
+                self.lyricsContainerView.alpha = 1.0
+                self.lyricsContainerView.transform = .identity
+            }
+        } else if targetMode == .queue {
+            UIView.animate(
+                withDuration: 0.28,
+                delay: 0.12,
+                options: [.allowUserInteraction, .curveEaseOut, .beginFromCurrentState]
+            ) {
+                self.queueView.alpha = 1.0
+                self.queueView.transform = .identity
+            }
+        } else {
+            UIView.animate(
+                withDuration: 0.26,
+                delay: 0.10,
+                options: [.allowUserInteraction, .curveEaseOut, .beginFromCurrentState]
+            ) {
+                self.controlsLayer.alpha = 1.0
+            }
+        }
+
         animator.addCompletion { [weak self] _ in
-            guard let self else { return }
+            guard let self, self.modeTransitionToken == transitionToken else { return }
             self.isAnimatingMode = false
             self.lyricsContainerView.transform = .identity
             self.queueView.transform = .identity
+            self.applyModeVisuals(for: self.mode)
             self.controlsLayer.isHidden = (self.mode != .nowPlaying)
             self.lyricsContainerView.isHidden = (self.mode != .lyrics)
             self.queueView.isHidden = (self.mode != .queue)
@@ -314,7 +375,19 @@ final class AppleMusicPlayerContainerViewController: UIViewController {
         guard mode == .lyrics else { return }
         isLyricsChromeVisible = visible
         setHeroChromeInteractionEnabled(visible)
-        embeddedLyricsVC?.setEmbeddedChromeVisible(visible, animated: animated)
+
+        // Two-phase choreography so top/bottom lyrics NEVER collide with the artwork header or toolbar:
+        // - Hiding chrome: artwork header & toolbar fade out first (0.30s), then the lyrics mask
+        //   opens to full-bleed (delay 0.18s, duration 0.38s) once the artwork is nearly gone.
+        // - Revealing chrome: lyrics mask retracts first (0.18s, delay 0) to clear space, then the
+        //   artwork header & toolbar ease in cleanly (delay 0.08s, duration 0.26s).
+        embeddedLyricsVC?.setEmbeddedChromeVisible(
+            visible,
+            animated: animated,
+            maskDuration: visible ? 0.18 : 0.38,
+            maskDelay: visible ? 0.0 : 0.18,
+            buttonDelay: visible ? 0.08 : 0.0
+        )
 
         let apply = {
             self.applyHeroChromeOpacity(visible: visible)
@@ -324,16 +397,16 @@ final class AppleMusicPlayerContainerViewController: UIViewController {
         if animated {
             if visible {
                 UIView.animate(
-                    withDuration: 0.28,
-                    delay: 0,
-                    usingSpringWithDamping: 0.86,
+                    withDuration: 0.26,
+                    delay: 0.08,
+                    usingSpringWithDamping: 0.88,
                     initialSpringVelocity: 0.35,
                     options: [.allowUserInteraction, .beginFromCurrentState],
                     animations: apply
                 )
             } else {
                 UIView.animate(
-                    withDuration: 0.42,
+                    withDuration: 0.30,
                     delay: 0,
                     options: [.allowUserInteraction, .curveEaseInOut, .beginFromCurrentState],
                     animations: apply
@@ -762,13 +835,16 @@ final class AppleMusicPlayerContainerViewController: UIViewController {
     }
 
     private func applyModeVisuals(for targetMode: AppleMusicPlayerMode) {
+        controlsLayer.alpha = (targetMode == .nowPlaying) ? 1.0 : 0.0
+        lyricsContainerView.alpha = (targetMode == .lyrics) ? 1.0 : 0.0
+        queueView.alpha = (targetMode == .queue) ? 1.0 : 0.0
+        applyModeChromeVisuals(for: targetMode)
+    }
+
+    private func applyModeChromeVisuals(for targetMode: AppleMusicPlayerMode) {
         let isNowPlaying = (targetMode == .nowPlaying)
         let isLyrics = (targetMode == .lyrics)
         let isQueue = (targetMode == .queue)
-
-        controlsLayer.alpha = isNowPlaying ? 1.0 : 0.0
-        lyricsContainerView.alpha = isLyrics ? 1.0 : 0.0
-        queueView.alpha = isQueue ? 1.0 : 0.0
 
         lyricsToggleButton.isSelectedState = isLyrics
         lyricsToggleButton.setSymbol(isLyrics ? "quote.bubble.fill" : "quote.bubble", pointSize: 19.5, weight: .semibold)
@@ -834,8 +910,14 @@ final class AppleMusicPlayerContainerViewController: UIViewController {
 
     private func updateEmbeddedLyricsInsets() {
         guard let embeddedLyricsVC else { return }
-        let topInset = view.safeAreaInsets.top + 28 + 4 + 52 + 10
-        let bottomInset = max(12, view.safeAreaInsets.bottom + 4) + 54 + 6
+        let safeTop = view.safeAreaInsets.top
+        let safeBottom = view.safeAreaInsets.bottom
+        // Compact header ends at safeTop + 28 + 4 + 52; add 20pt breathing clearance below artwork & shadow.
+        let topInset = safeTop + 28 + 4 + 52 + 20
+        // Bottom toolbar occupies max(12, safeBottom + 4) + 54; add 14pt breathing clearance above toolbar.
+        let bottomInset = max(12, safeBottom + 4) + 54 + 14
+        embeddedLyricsVC.hostSafeTop = safeTop
+        embeddedLyricsVC.hostSafeBottom = safeBottom
         embeddedLyricsVC.customTopInset = topInset
         embeddedLyricsVC.customBottomInset = bottomInset
     }
