@@ -8,6 +8,35 @@ struct AppleMusicPlayerBarTapGroup: HookGroup {}
 struct AppleMusicPlayerPanGroup: HookGroup {}
 struct AppleMusicPlayerManagerGroup: HookGroup {}
 struct AppleMusicPlayerLinkCaptureGroup: HookGroup {}
+struct EeveeImageLoaderCacheGroup: HookGroup {}
+
+/// Passively mirrors album artwork loaded by Spotify's own `SPTImageLoaderImplementation`
+/// (which already uses Spotify's local disk/offline cache and proxy stack) into `EeveeArtworkCache`
+/// so tracks viewed anywhere in Spotify appear instantaneously in our player and queue.
+class EeveeImageLoaderCacheHook: ClassHook<NSObject> {
+    typealias Group = EeveeImageLoaderCacheGroup
+    static let targetName = "SPTImageLoaderImplementation"
+
+    func dispatchSuccessCallbackWithImage(
+        _ image: UIImage?,
+        forURL url: NSURL?,
+        startTime: Double,
+        context: AnyObject?
+    ) {
+        orig.dispatchSuccessCallbackWithImage(image, forURL: url, startTime: startTime, context: context)
+        guard let image, let rawURL = url?.absoluteString, !rawURL.isEmpty else { return }
+        let w = image.size.width * image.scale
+        let h = image.size.height * image.scale
+        guard w >= 120, h >= 120, abs(w - h) <= max(w, h) * 0.15 else { return }
+        let lower = rawURL.lowercased()
+        guard lower.hasPrefix("spotify:image:")
+            || lower.contains("scdn.co/image/")
+            || lower.contains("spotifycdn.com") else {
+            return
+        }
+        EeveeArtworkCache.shared.store(image, urlString: rawURL, trackId: nil, notify: true)
+    }
+}
 
 private func isPureNowPlayingURI(_ uri: NSURL?) -> Bool {
     guard let raw = uri?.absoluteString?.lowercased(), !raw.isEmpty else { return false }
@@ -168,6 +197,11 @@ func activateAppleMusicPlayer() {
     if NSClassFromString(AppleMusicLinkDispatcherCaptureHook.targetName) != nil {
         AppleMusicPlayerLinkCaptureGroup().activate()
         active.append("link-dispatcher")
+    }
+    if let cls = NSClassFromString(EeveeImageLoaderCacheHook.targetName),
+       class_getInstanceMethod(cls, NSSelectorFromString("dispatchSuccessCallbackWithImage:forURL:startTime:context:")) != nil {
+        EeveeImageLoaderCacheGroup().activate()
+        active.append("artwork-cache")
     }
     eeveeLog(
         "[EeveeSpotify][AppleMusicPlayer] Active: %@ (%.2f ms)",

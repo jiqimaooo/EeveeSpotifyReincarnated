@@ -73,4 +73,48 @@ enum AppleMusicPlayerPolicy {
         let verticalBudget = max(180.0, containerHeight * 0.375)
         return min(380.0, min(horizontalBudget, verticalBudget))
     }
+
+    /// Normalizes Spotify image URLs (`spotify:image:<id>`, `https://i.scdn.co/image/<id>`, etc.)
+    /// into a stable alphanumeric disk-safe cache key so hits share across player, queue, and Spotify's native loader.
+    static func canonicalArtworkKey(from rawURL: String?) -> String? {
+        guard let raw = rawURL?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
+            return nil
+        }
+        let lower = raw.lowercased()
+        if lower.hasPrefix("spotify:image:") {
+            let id = String(raw.dropFirst("spotify:image:".count)).split(separator: "?").first.map(String.init) ?? ""
+            let cleaned = sanitizeKeySegment(id)
+            return cleaned.isEmpty ? nil : "img_\(cleaned)"
+        }
+        if let url = URL(string: raw),
+           let host = url.host?.lowercased(),
+           (host.contains("scdn.co") || host.contains("spotifycdn.com")) {
+            let last = url.lastPathComponent
+            let cleaned = sanitizeKeySegment(last)
+            if cleaned.count >= 12 {
+                return "img_\(cleaned)"
+            }
+        }
+        let hashed = stableFNV1aHex(raw)
+        return "url_\(hashed)"
+    }
+
+    static func trackArtworkKey(trackId: String?) -> String? {
+        guard let trackId, !trackId.isEmpty else { return nil }
+        let cleaned = sanitizeKeySegment(trackId)
+        return cleaned.isEmpty ? nil : "trk_\(cleaned)"
+    }
+
+    private static func sanitizeKeySegment(_ input: String) -> String {
+        String(input.unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) || $0 == "_" || $0 == "-" }.prefix(64))
+    }
+
+    private static func stableFNV1aHex(_ text: String) -> String {
+        var hash: UInt64 = 14695981039346656037
+        for byte in text.utf8 {
+            hash ^= UInt64(byte)
+            hash &*= 1099511628211
+        }
+        return String(format: "%016llx", hash)
+    }
 }

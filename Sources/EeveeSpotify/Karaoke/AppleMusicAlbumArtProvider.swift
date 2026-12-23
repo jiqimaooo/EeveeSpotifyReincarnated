@@ -1,43 +1,38 @@
 import MediaPlayer
 import UIKit
 
-/// Keeps the Apple Music fluid background in sync with the active track's artwork across
-/// track switches, with an in-memory cache for zero-flash first-frame presentation.
+/// Keeps the Apple Music fluid background & player cover in sync with the active track's artwork
+/// across track switches, backed by persistent disk + memory caching and Spotify's native image loader.
 final class AppleMusicAlbumArtProvider {
     private static var cachedTrackId: String?
     private static var cachedImage: UIImage?
     private static var cachedColors: [UIColor] = []
-    private static let remoteCache: NSCache<NSString, UIImage> = {
-        let cache = NSCache<NSString, UIImage>()
-        cache.countLimit = 16
-        return cache
-    }()
 
     private var currentTrackId: String?
+    private var currentArtworkURL: String?
     private var lastArtworkSignature: UInt64 = 0
     private var retryGeneration: UInt64 = 0
     private var observers: [NSObjectProtocol] = []
-    private var activeURLTask: URLSessionDataTask?
 
     var onArtworkUpdated: ((UIImage?, [UIColor]) -> Void)?
 
-    /// Synchronously resolves the current track's artwork from cache or MPNowPlayingInfoCenter
-    /// so frame 0 of presentation already renders the real album colors instead of a purple fallback.
+    /// Synchronously resolves the current track's artwork from memory, persistent disk cache,
+    /// MPNowPlayingInfoCenter, or Spotify's live mini player bar so frame 0 already shows real artwork.
     static func immediateArtworkForCurrentTrack() -> (image: UIImage, colors: [UIColor])? {
         let snap = KaraokePlaybackTracker.shared.snapshot()
         let trackId = snap.trackId
         if let trackId, trackId == cachedTrackId, let image = cachedImage {
             return (image, cachedColors)
         }
-        if let urlStr = snap.artworkURL,
-           let cachedRemote = remoteCache.object(forKey: urlStr as NSString) {
-            let colors = AlbumArtColorExtractor.dominantColors(from: cachedRemote, count: 4)
+        if let persisted = EeveeArtworkCache.shared.cachedImage(urlString: snap.artworkURL, trackId: trackId) {
+            let colors = AlbumArtColorExtractor.dominantColors(from: persisted, count: 4)
             cachedTrackId = trackId
-            cachedImage = cachedRemote
+            cachedImage = persisted
             cachedColors = colors
-            return (cachedRemote, colors)
+            return (persisted, colors)
         }
         guard let image = AlbumArtLocator.currentAlbumArt() else { return nil }
+        EeveeArtworkCache.shared.store(image, urlString: snap.artworkURL, trackId: trackId, notify: false)
         let colors = AlbumArtColorExtractor.dominantColors(from: image, count: 4)
         cachedTrackId = trackId
         cachedImage = image
@@ -60,21 +55,29 @@ final class AppleMusicAlbumArtProvider {
         ) { [weak self] _ in
             self?.refreshIfTrackChanged(force: false)
         })
+        observers.append(NotificationCenter.default.addObserver(
+            forName: .eeveeArtworkCacheDidStore,
+            object: nil,
+            queue: .main
+        ) { [weak self] note in
+            self?.handleCacheDidStore(note)
+        })
     }
 
     deinit {
-        activeURLTask?.cancel()
         for observer in observers {
             NotificationCenter.default.removeObserver(observer)
         }
     }
 
     func start(skipInitialLoadIfAlreadySeeded: Bool = false) {
+        let snap = KaraokePlaybackTracker.shared.snapshot()
         if skipInitialLoadIfAlreadySeeded,
-           let trackId = KaraokePlaybackTracker.shared.currentTrackId(),
+           let trackId = snap.trackId,
            trackId == Self.cachedTrackId,
            let cached = Self.cachedImage {
             currentTrackId = trackId
+            currentArtworkURL = snap.artworkURL
             lastArtworkSignature = Self.quickImageSignature(cached)
             return
         }
@@ -82,48 +85,64 @@ final class AppleMusicAlbumArtProvider {
     }
 
     func refreshIfTrackChanged(force: Bool) {
-        let trackId = KaraokePlaybackTracker.shared.currentTrackId()
-        let changed = trackId != currentTrackId
-        guard force || changed else { return }
+        let snap = KaraokePlaybackTracker.shared.snapshot()
+        let trackId = snap.trackId
+        let artworkURL = snap.artworkURL
+        let trackChanged = trackId != currentTrackId
+        let urlArrivedLater = !trackChanged && currentArtworkURL == nil && artworkURL != nil
+        guard force || trackChanged || urlArrivedLater else { return }
 
         currentTrackId = trackId
+        currentArtworkURL = artworkURL
         retryGeneration &+= 1
         let generation = retryGeneration
-        let expectDifferentImage = changed && !force && lastArtworkSignature != 0
+        let expectDifferentImage = trackChanged && !force && lastArtworkSignature != 0
 
-        activeURLTask?.cancel()
-        activeURLTask = nil
-
-        if let artworkURLString = KaraokePlaybackTracker.shared.snapshot().artworkURL {
-            fetchHighResArtwork(urlString: artworkURLString, trackId: trackId, generation: generation)
-        }
-        attemptLoad(generation: generation, attempt: 0, expectDifferentImage: expectDifferentImage)
-    }
-
-    private func fetchHighResArtwork(urlString: String, trackId: String?, generation: UInt64) {
-        if let cached = Self.remoteCache.object(forKey: urlString as NSString) {
-            DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-                let signature = Self.quickImageSignature(cached)
-                let colors = AlbumArtColorExtractor.dominantColors(from: cached, count: 4)
-                DispatchQueue.main.async {
-                    guard let self, generation == self.retryGeneration else { return }
-                    self.lastArtworkSignature = signature
-                    Self.cachedTrackId = trackId
-                    Self.cachedImage = cached
-                    Self.cachedColors = colors
-                    self.onArtworkUpdated?(cached, colors)
-                }
-            }
+        // 1. Instant hit from shared memory + persistent disk cache (0ms for previously played/viewed tracks).
+        if let persisted = EeveeArtworkCache.shared.cachedImage(urlString: artworkURL, trackId: trackId) {
+            deliverImage(persisted, trackId: trackId, artworkURL: artworkURL, generation: generation)
             return
         }
-        guard let url = URL(string: urlString) else { return }
-        let task = URLSession.shared.dataTask(with: url) { [weak self] data, _, _ in
-            guard let data, let image = UIImage(data: data) else { return }
-            Self.remoteCache.setObject(image, forKey: urlString as NSString)
+
+        // 2. Concurrent high-res URL load (persists to disk on success).
+        if let artworkURL {
+            EeveeArtworkCache.shared.loadImage(urlString: artworkURL, trackId: trackId) { [weak self] image in
+                guard let self, let image else { return }
+                self.deliverImage(image, trackId: trackId, artworkURL: artworkURL, generation: generation)
+            }
+        }
+
+        // 3. Concurrent MPNowPlayingInfoCenter & mini-bar polling with extended backoff.
+        attemptLocalSources(
+            generation: generation,
+            attempt: 0,
+            expectDifferentImage: expectDifferentImage,
+            trackId: trackId,
+            artworkURL: artworkURL
+        )
+    }
+
+    private func handleCacheDidStore(_ notification: Notification) {
+        guard let storedKey = notification.userInfo?["key"] as? String else { return }
+        let snap = KaraokePlaybackTracker.shared.snapshot()
+        let urlKey = AppleMusicPlayerPolicy.canonicalArtworkKey(from: snap.artworkURL)
+        let trkKey = AppleMusicPlayerPolicy.trackArtworkKey(trackId: snap.trackId)
+        guard storedKey == urlKey || storedKey == trkKey else { return }
+        if let image = EeveeArtworkCache.shared.cachedImage(urlString: snap.artworkURL, trackId: snap.trackId) {
+            deliverImage(image, trackId: snap.trackId, artworkURL: snap.artworkURL, generation: retryGeneration)
+        }
+    }
+
+    private func deliverImage(_ image: UIImage, trackId: String?, artworkURL: String?, generation: UInt64) {
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let signature = Self.quickImageSignature(image)
             let colors = AlbumArtColorExtractor.dominantColors(from: image, count: 4)
+            EeveeArtworkCache.shared.store(image, urlString: artworkURL, trackId: trackId, notify: false)
             DispatchQueue.main.async {
                 guard let self, generation == self.retryGeneration else { return }
+                if signature != 0 && signature == self.lastArtworkSignature && Self.cachedTrackId == trackId {
+                    return
+                }
                 self.lastArtworkSignature = signature
                 Self.cachedTrackId = trackId
                 Self.cachedImage = image
@@ -131,15 +150,18 @@ final class AppleMusicAlbumArtProvider {
                 self.onArtworkUpdated?(image, colors)
             }
         }
-        activeURLTask = task
-        task.resume()
     }
 
-    private func attemptLoad(generation: UInt64, attempt: Int, expectDifferentImage: Bool) {
+    private func attemptLocalSources(
+        generation: UInt64,
+        attempt: Int,
+        expectDifferentImage: Bool,
+        trackId: String?,
+        artworkURL: String?
+    ) {
         guard generation == retryGeneration else { return }
 
-        let retryDelays: [TimeInterval] = [0.22, 0.55, 1.05, 1.8]
-        let trackIdForRequest = currentTrackId
+        let retryDelays: [TimeInterval] = [0.20, 0.50, 1.00, 1.80, 3.00, 5.00]
         let baselineSignature = lastArtworkSignature
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let image = AlbumArtLocator.currentAlbumArt()
@@ -159,8 +181,9 @@ final class AppleMusicAlbumArtProvider {
             DispatchQueue.main.async {
                 guard let self, generation == self.retryGeneration else { return }
                 if let image, !expectDifferentImage || signature != self.lastArtworkSignature || attempt >= retryDelays.count {
+                    EeveeArtworkCache.shared.store(image, urlString: artworkURL, trackId: trackId, notify: false)
                     self.lastArtworkSignature = signature
-                    Self.cachedTrackId = trackIdForRequest
+                    Self.cachedTrackId = trackId
                     Self.cachedImage = image
                     Self.cachedColors = colors
                     self.onArtworkUpdated?(image, colors)
@@ -171,10 +194,12 @@ final class AppleMusicAlbumArtProvider {
                 if shouldRetry {
                     let delay = retryDelays[attempt]
                     DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
-                        self?.attemptLoad(
+                        self?.attemptLocalSources(
                             generation: generation,
                             attempt: attempt + 1,
-                            expectDifferentImage: expectDifferentImage
+                            expectDifferentImage: expectDifferentImage,
+                            trackId: trackId,
+                            artworkURL: artworkURL
                         )
                     }
                 }

@@ -1297,6 +1297,13 @@ final class AppleMusicPlayerContainerViewController: UIViewController {
 
         backgroundView.setPlaying(isPlayingVisual)
         queueView.update(snapshot: snap)
+        // Warm local disk/memory cache for the next few tracks so track switches & queue opens feel instantaneous.
+        for upcoming in snap.upcomingTracks.prefix(5) {
+            if EeveeArtworkCache.shared.cachedImage(urlString: upcoming.artworkURL, trackId: upcoming.trackId) == nil,
+               let url = upcoming.artworkURL {
+                EeveeArtworkCache.shared.loadImage(urlString: url, trackId: upcoming.trackId) { _ in }
+            }
+        }
 
         if trackChanged || titleLabel.text != snap.trackTitle {
             titleLabel.text = snap.trackTitle.isEmpty ? "Spotify" : snap.trackTitle

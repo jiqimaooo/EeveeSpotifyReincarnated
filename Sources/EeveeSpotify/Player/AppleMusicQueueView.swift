@@ -5,12 +5,6 @@ import UIKit
 /// `AppleMusicPlayerContainerViewController` so opening the queue never dismisses the player.
 @available(iOS 15.0, *)
 final class AppleMusicQueueView: UIView, UITableViewDataSource, UITableViewDelegate {
-    private static let thumbCache: NSCache<NSString, UIImage> = {
-        let cache = NSCache<NSString, UIImage>()
-        cache.countLimit = 64
-        return cache
-    }()
-
     private let headerView = UIView()
     private let sectionTitleLabel = UILabel()
     private let shuffleButton = AppleMusicIconPillButton(shape: .roundedSquare(9), restingFillColor: UIColor.white.withAlphaComponent(0.14))
@@ -25,6 +19,7 @@ final class AppleMusicQueueView: UIView, UITableViewDataSource, UITableViewDeleg
 
     private var tracks: [KaraokeUpcomingTrackSnapshot] = []
     private let feedback = UIImpactFeedbackGenerator(style: .light)
+    private var cacheObserver: NSObjectProtocol?
 
     var onSelectTrackAtIndex: ((Int) -> Void)?
     var onToggleShuffle: (() -> Void)?
@@ -101,6 +96,23 @@ final class AppleMusicQueueView: UIView, UITableViewDataSource, UITableViewDeleg
         emptyLabel.textAlignment = .center
         emptyLabel.isHidden = true
         tableContainer.addSubview(emptyLabel)
+
+        cacheObserver = NotificationCenter.default.addObserver(
+            forName: .eeveeArtworkCacheDidStore,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            guard let self, !self.isHidden else { return }
+            for cell in self.tableView.visibleCells {
+                (cell as? QueueTrackCell)?.retryFromCacheIfPlaceholder()
+            }
+        }
+    }
+
+    deinit {
+        if let cacheObserver {
+            NotificationCenter.default.removeObserver(cacheObserver)
+        }
     }
 
     required init?(coder: NSCoder) {
@@ -175,7 +187,7 @@ final class AppleMusicQueueView: UIView, UITableViewDataSource, UITableViewDeleg
             return UITableViewCell()
         }
         let item = tracks[indexPath.row]
-        cell.configure(with: item, cache: Self.thumbCache)
+        cell.configure(with: item)
         return cell
     }
 
@@ -206,11 +218,13 @@ final class AppleMusicQueueView: UIView, UITableViewDataSource, UITableViewDeleg
         static let reuseId = "AppleMusicQueueTrackCell"
 
         private let coverImageView = UIImageView()
+        private let placeholderGlyph = UIImageView()
         private let titleLabel = UILabel()
         private let artistLabel = UILabel()
         private let chevronIcon = UIImageView()
         private let highlightBackdrop = UIView()
         private var boundArtworkURL: String?
+        private var boundTrackId: String?
 
         override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
             super.init(style: style, reuseIdentifier: reuseIdentifier)
@@ -228,10 +242,16 @@ final class AppleMusicQueueView: UIView, UITableViewDataSource, UITableViewDeleg
 
             coverImageView.contentMode = .scaleAspectFill
             coverImageView.clipsToBounds = true
-            coverImageView.backgroundColor = UIColor.white.withAlphaComponent(0.10)
+            coverImageView.backgroundColor = UIColor.white.withAlphaComponent(0.12)
             coverImageView.layer.cornerCurve = .continuous
             coverImageView.layer.cornerRadius = 6.5
             contentView.addSubview(coverImageView)
+
+            let noteCfg = UIImage.SymbolConfiguration(pointSize: 16, weight: .medium)
+            placeholderGlyph.image = UIImage(systemName: "music.note", withConfiguration: noteCfg)?.withRenderingMode(.alwaysTemplate)
+            placeholderGlyph.tintColor = UIColor.white.withAlphaComponent(0.38)
+            placeholderGlyph.contentMode = .center
+            coverImageView.addSubview(placeholderGlyph)
 
             titleLabel.font = .systemFont(ofSize: 15.5, weight: .semibold)
             titleLabel.textColor = .white
@@ -259,7 +279,9 @@ final class AppleMusicQueueView: UIView, UITableViewDataSource, UITableViewDeleg
         override func prepareForReuse() {
             super.prepareForReuse()
             boundArtworkURL = nil
+            boundTrackId = nil
             coverImageView.image = nil
+            placeholderGlyph.isHidden = false
             highlightBackdrop.alpha = 0
         }
 
@@ -279,6 +301,7 @@ final class AppleMusicQueueView: UIView, UITableViewDataSource, UITableViewDeleg
             let side: CGFloat = 46
             highlightBackdrop.frame = contentView.bounds.insetBy(dx: hPad - 10, dy: 2)
             coverImageView.frame = CGRect(x: hPad, y: (contentView.bounds.height - side) * 0.5, width: side, height: side)
+            placeholderGlyph.frame = coverImageView.bounds
 
             let iconW: CGFloat = 18
             chevronIcon.frame = CGRect(x: contentView.bounds.width - hPad - iconW, y: (contentView.bounds.height - iconW) * 0.5, width: iconW, height: iconW)
@@ -289,29 +312,38 @@ final class AppleMusicQueueView: UIView, UITableViewDataSource, UITableViewDeleg
             artistLabel.frame = CGRect(x: textX, y: contentView.bounds.midY + 1, width: textW, height: 18)
         }
 
-        func configure(with track: KaraokeUpcomingTrackSnapshot, cache: NSCache<NSString, UIImage>) {
+        func configure(with track: KaraokeUpcomingTrackSnapshot) {
             titleLabel.text = track.title
             artistLabel.text = track.artist
             boundArtworkURL = track.artworkURL
+            boundTrackId = track.trackId
 
-            guard let urlStr = track.artworkURL, !urlStr.isEmpty else {
-                coverImageView.image = nil
-                return
-            }
-            if let cached = cache.object(forKey: urlStr as NSString) {
+            if let cached = EeveeArtworkCache.shared.cachedImage(urlString: track.artworkURL, trackId: track.trackId) {
                 coverImageView.image = cached
+                placeholderGlyph.isHidden = true
                 return
             }
+
             coverImageView.image = nil
-            guard let url = URL(string: urlStr) else { return }
-            URLSession.shared.dataTask(with: url) { [weak self] data, _, _ in
-                guard let data, let image = UIImage(data: data) else { return }
-                cache.setObject(image, forKey: urlStr as NSString)
-                DispatchQueue.main.async {
-                    guard let self, self.boundArtworkURL == urlStr else { return }
-                    self.coverImageView.image = image
-                }
-            }.resume()
+            placeholderGlyph.isHidden = false
+            let expectedURL = track.artworkURL
+            let expectedTrackId = track.trackId
+            EeveeArtworkCache.shared.loadImage(urlString: expectedURL, trackId: expectedTrackId) { [weak self] image in
+                guard let self,
+                      self.boundArtworkURL == expectedURL,
+                      self.boundTrackId == expectedTrackId,
+                      let image else { return }
+                self.coverImageView.image = image
+                self.placeholderGlyph.isHidden = true
+            }
+        }
+
+        func retryFromCacheIfPlaceholder() {
+            guard coverImageView.image == nil else { return }
+            if let cached = EeveeArtworkCache.shared.cachedImage(urlString: boundArtworkURL, trackId: boundTrackId) {
+                coverImageView.image = cached
+                placeholderGlyph.isHidden = true
+            }
         }
     }
 }

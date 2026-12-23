@@ -112,36 +112,8 @@ BOOL EeveeInvokeSetShufflingEsperanto(id target, BOOL shuffling) {
 BOOL EeveeInvokeSetRepeatEsperanto(id target, NSInteger repeatMode) {
     if (!target) return NO;
     // repeatMode: 0 = off, 1 = context, 2 = track
-    BOOL repeatContext = (repeatMode == 1 || repeatMode == 2);
-    BOOL repeatTrack = (repeatMode == 2);
-
-    // Prefer an atomic setOptions: call on a copied SPTPlayerOptions when available.
-    SEL stateSel = NSSelectorFromString(@"state");
-    SEL setOptionsSel = NSSelectorFromString(@"setOptions:");
-    if ([target respondsToSelector:stateSel] && [target respondsToSelector:setOptionsSel]) {
-        typedef id (*StateFn)(id, SEL);
-        id state = ((StateFn)objc_msgSend)(target, stateSel);
-        SEL optionsSel = NSSelectorFromString(@"options");
-        if (state && [state respondsToSelector:optionsSel]) {
-            id currentOptions = ((StateFn)objc_msgSend)(state, optionsSel);
-            if (currentOptions && [currentOptions conformsToProtocol:@protocol(NSCopying)]) {
-                id updatedOptions = [currentOptions copy];
-                SEL setRepCtxSel = NSSelectorFromString(@"setRepeatingContext:");
-                SEL setRepTrkSel = NSSelectorFromString(@"setRepeatingTrack:");
-                if ([updatedOptions respondsToSelector:setRepCtxSel] &&
-                    [updatedOptions respondsToSelector:setRepTrkSel]) {
-                    typedef void (*SetBoolFn)(id, SEL, BOOL);
-                    ((SetBoolFn)objc_msgSend)(updatedOptions, setRepCtxSel, repeatContext);
-                    ((SetBoolFn)objc_msgSend)(updatedOptions, setRepTrkSel, repeatTrack);
-                    typedef id (*SetOptionsFn)(id, SEL, id);
-                    (void)((SetOptionsFn)objc_msgSend)(target, setOptionsSel, updatedOptions);
-                    return YES;
-                }
-            }
-        }
-    }
-
-    // Fallback: direct Esperanto setters (@20@0:8B16).
+    // Verified on Spotify 9.2.6: setRepeatingContext: / setRepeatingTrack: take raw BOOL (@20@0:8B16).
+    // Do NOT pass SPTPlayerOptions to setOptions: (it expects SPTPlayerOptionOverrides with NSNumber* properties).
     SEL ctxSel = NSSelectorFromString(@"setRepeatingContext:");
     SEL trkSel = NSSelectorFromString(@"setRepeatingTrack:");
     if (![target respondsToSelector:ctxSel] && ![target respondsToSelector:trkSel]) {

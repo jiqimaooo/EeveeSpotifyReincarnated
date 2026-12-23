@@ -127,7 +127,41 @@ struct AlbumArtLocator {
         if let artwork = artworkFromNowPlayingInfo() {
             return artwork
         }
+        if let barArtwork = artworkFromMiniPlayerBar() {
+            return barArtwork
+        }
         return artworkFromViewHierarchy()
+    }
+
+    /// Reads the live cover art already rendered inside Spotify's mini Now Playing bar
+    /// when `MPNowPlayingInfoCenter` lags behind or hasn't published artwork yet.
+    private static func artworkFromMiniPlayerBar() -> UIImage? {
+        guard #available(iOS 26.0, *) else { return nil }
+        let extract: () -> UIImage? = {
+            guard let card = GlassNowPlayingBar.activeCard else { return nil }
+            var best: (image: UIImage, area: CGFloat)?
+            func walk(_ view: UIView) {
+                if let iv = view as? UIImageView,
+                   let img = iv.image,
+                   let cg = img.cgImage,
+                   cg.width >= 40, cg.height >= 40,
+                   abs(cg.width - cg.height) <= max(cg.width, cg.height) / 4 {
+                    let area = iv.bounds.width * iv.bounds.height
+                    if area >= 400 && area > (best?.area ?? 0) {
+                        best = (img, area)
+                    }
+                }
+                for sub in view.subviews {
+                    walk(sub)
+                }
+            }
+            walk(card)
+            return best?.image
+        }
+        if Thread.isMainThread {
+            return extract()
+        }
+        return DispatchQueue.main.sync(execute: extract)
     }
 
     /// Must be read on the main thread, matching the existing
