@@ -90,6 +90,7 @@ class KaraokePlayerServiceObserverHook: ClassHook<NSObject> {
 }
 
 struct KaraokeGroup: HookGroup {}
+struct KaraokeCommandPlayerGroup: HookGroup {}
 
 private var didDumpStateObservable = false
 
@@ -114,6 +115,29 @@ class KaraokeStateObservableProbeHook: ClassHook<NSObject> {
     }
 }
 
+class KaraokeCommandPlayerCaptureHook: ClassHook<NSObject> {
+    typealias Group = KaraokeCommandPlayerGroup
+    static var targetName: String { KaraokePlayerServiceObserverHook.targetName }
+
+    // Verified on Spotify 9.2.6: @48@0:8@16@24@32@40
+    func providePlayerWithViewURI(
+        _ viewURI: AnyObject?,
+        featureIdentifier: AnyObject?,
+        referrerIdentifier: AnyObject?,
+        queue: AnyObject?
+    ) -> AnyObject {
+        let player = orig.providePlayerWithViewURI(
+            viewURI,
+            featureIdentifier: featureIdentifier,
+            referrerIdentifier: referrerIdentifier,
+            queue: queue
+        )
+        let feature = (featureIdentifier as? String) ?? ""
+        KaraokePlaybackTracker.shared.registerCommandEsperantoPlayer(player, featureIdentifier: feature)
+        return player
+    }
+}
+
 func activateKaraokeHooks() {
     _ = LyricsLaunchSource.value
     let legacyName = "SPTPlayerServiceImplementation"
@@ -122,6 +146,13 @@ func activateKaraokeHooks() {
     let resolvedName = resolvedClass.map { NSStringFromClass($0) }
     writeDebugLog("[Karaoke] activate: class=\(resolvedName ?? "<missing>")")
     KaraokeGroup().activate()
+    if let resolvedClass = resolvedClass,
+       class_getInstanceMethod(
+           resolvedClass,
+           NSSelectorFromString("providePlayerWithViewURI:featureIdentifier:referrerIdentifier:queue:")
+       ) != nil {
+        KaraokeCommandPlayerGroup().activate()
+    }
     activatePlaybackControllerCaptureIfNeeded()
     writeDebugLog("[Karaoke] hook group activated")
 

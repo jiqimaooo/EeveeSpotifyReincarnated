@@ -10,8 +10,15 @@ BOOL EeveeInvokeSeekEsperanto(id target, double positionSeconds);
 BOOL EeveeInvokeSkipEsperanto(id target, BOOL nextTrack);
 BOOL EeveeInvokeSkipToTrackEsperanto(id target, id track);
 BOOL EeveeInvokeSetPausedEsperanto(id target, BOOL paused);
-BOOL EeveeInvokeSetShufflingEsperanto(id target, BOOL shuffling);
-BOOL EeveeInvokeSetRepeatEsperanto(id target, NSInteger repeatMode);
+BOOL EeveeInvokeSetShufflingEsperanto(id target,
+                                      BOOL shuffling,
+                                      BOOL clearSmartShuffleMode,
+                                      void (^ _Nullable completion)(BOOL ok, NSString * _Nullable errorDesc));
+BOOL EeveeInvokeSetRepeatEsperanto(id target,
+                                   NSInteger repeatMode,
+                                   BOOL allowContext,
+                                   BOOL allowTrack,
+                                   void (^ _Nullable completion)(BOOL ok, NSString * _Nullable errorDesc));
 BOOL EeveeFetchQueueEsperanto(id target, void (^completion)(id _Nullable queue));
 BOOL EeveeInvokeOpenNativeNowPlaying(id manager);
 BOOL EeveeInvokeOpenInternalURI(id dispatcher, NSURL *url);

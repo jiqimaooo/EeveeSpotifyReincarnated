@@ -208,30 +208,107 @@ final class KaraokePlaybackController {
         return fireNativeButton(accessibilityIdentifier: "SPTNowPlayingPlayButton")
     }
 
-    @discardableResult
-    func toggleShuffle() -> Bool {
-        let snap = KaraokePlaybackTracker.shared.snapshot()
-        guard snap.canToggleShuffle else { return false }
-        let next = !snap.isShuffling
-        if let player = KaraokePlaybackTracker.shared.activeEsperantoPlayer(),
-           EeveeInvokeSetShufflingEsperanto(player, next) {
-            KaraokePlaybackTracker.shared.applyOptimisticShuffle(next)
-            return true
-        }
-        return false
+    enum ShuffleToggleOutcome: Equatable {
+        case updated(Bool)
+        case restricted
+        case failed
+    }
+
+    enum RepeatCycleOutcome: Equatable {
+        case updated(KaraokeRepeatMode)
+        case restricted
+        case failed
     }
 
     @discardableResult
-    func cycleRepeatMode() -> Bool {
+    func toggleShuffle(completion: ((ShuffleToggleOutcome) -> Void)? = nil) -> Bool {
         let snap = KaraokePlaybackTracker.shared.snapshot()
-        guard snap.canToggleRepeat else { return false }
-        let next = AppleMusicPlayerPolicy.nextRepeatMode(from: snap.repeatMode)
-        if let player = KaraokePlaybackTracker.shared.activeEsperantoPlayer(),
-           EeveeInvokeSetRepeatEsperanto(player, next.rawValue) {
-            KaraokePlaybackTracker.shared.applyOptimisticRepeatMode(next)
-            return true
+        guard let player = KaraokePlaybackTracker.shared.commandEsperantoPlayer() else {
+            completion?(.failed)
+            return false
         }
-        return false
+        let next = !snap.isShuffling
+        let clearSmartShuffle = snap.hasSmartShuffleMode && snap.canSetModes
+        let shouldOptimisticallyUpdate = snap.canToggleShuffle
+        if shouldOptimisticallyUpdate {
+            KaraokePlaybackTracker.shared.applyOptimisticShuffle(next)
+        }
+
+        let invoked = EeveeInvokeSetShufflingEsperanto(player, next, clearSmartShuffle) { ok, errorDesc in
+            if ok {
+                KaraokePlaybackTracker.shared.applyOptimisticShuffle(next)
+                KaraokePlaybackTracker.shared.refreshFullQueueIfNeeded(force: true)
+                completion?(.updated(next))
+            } else {
+                writeDebugLog("[Player] toggleShuffle(\(next)) rejected: \(errorDesc ?? "unknown") (canToggleShuffle=\(snap.canToggleShuffle))")
+                KaraokePlaybackTracker.shared.refreshStateFromPlayer()
+                completion?(snap.canToggleShuffle ? .failed : .restricted)
+            }
+        }
+        if !invoked {
+            if shouldOptimisticallyUpdate {
+                KaraokePlaybackTracker.shared.refreshStateFromPlayer()
+            }
+            completion?(.failed)
+            return false
+        }
+        return true
+    }
+
+    @discardableResult
+    func cycleRepeatMode(completion: ((RepeatCycleOutcome) -> Void)? = nil) -> Bool {
+        let snap = KaraokePlaybackTracker.shared.snapshot()
+        guard let player = KaraokePlaybackTracker.shared.commandEsperantoPlayer() else {
+            completion?(.failed)
+            return false
+        }
+
+        let allowContext: Bool
+        let allowTrack: Bool
+        let next: KaraokeRepeatMode
+        let shouldOptimisticallyUpdate: Bool
+
+        if snap.canToggleRepeat {
+            allowContext = snap.canToggleRepeatContext
+            allowTrack = snap.canToggleRepeatTrack
+            next = AppleMusicPlayerPolicy.nextRepeatMode(
+                from: snap.repeatMode,
+                canRepeatContext: allowContext,
+                canRepeatTrack: allowTrack
+            )
+            shouldOptimisticallyUpdate = true
+        } else {
+            // Even if restrictions report both disallowed, probe track repeat / off cleanly without
+            // flashing an optimistic state so true rejections show a clear restricted cue.
+            allowContext = false
+            allowTrack = true
+            next = (snap.repeatMode == .off) ? .track : .off
+            shouldOptimisticallyUpdate = false
+        }
+
+        if shouldOptimisticallyUpdate {
+            KaraokePlaybackTracker.shared.applyOptimisticRepeatMode(next)
+        }
+
+        let invoked = EeveeInvokeSetRepeatEsperanto(player, next.rawValue, allowContext, allowTrack) { ok, errorDesc in
+            if ok {
+                KaraokePlaybackTracker.shared.applyOptimisticRepeatMode(next)
+                KaraokePlaybackTracker.shared.refreshFullQueueIfNeeded(force: true)
+                completion?(.updated(next))
+            } else {
+                writeDebugLog("[Player] cycleRepeat(\(next.rawValue)) rejected: \(errorDesc ?? "unknown") (ctx=\(snap.canToggleRepeatContext), trk=\(snap.canToggleRepeatTrack))")
+                KaraokePlaybackTracker.shared.refreshStateFromPlayer()
+                completion?(snap.canToggleRepeat ? .failed : .restricted)
+            }
+        }
+        if !invoked {
+            if shouldOptimisticallyUpdate {
+                KaraokePlaybackTracker.shared.refreshStateFromPlayer()
+            }
+            completion?(.failed)
+            return false
+        }
+        return true
     }
 
     @discardableResult

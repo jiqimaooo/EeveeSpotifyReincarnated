@@ -449,6 +449,12 @@ precondition(AppleMusicPlayerPolicy.shouldTakeOverNowPlaying(useAppleMusicPlayer
 precondition(AppleMusicPlayerPolicy.nextRepeatMode(from: .off) == .context)
 precondition(AppleMusicPlayerPolicy.nextRepeatMode(from: .context) == .track)
 precondition(AppleMusicPlayerPolicy.nextRepeatMode(from: .track) == .off)
+// Restriction-aware repeat cycling skips disallowed modes cleanly.
+precondition(AppleMusicPlayerPolicy.nextRepeatMode(from: .off, canRepeatContext: false, canRepeatTrack: true) == .track)
+precondition(AppleMusicPlayerPolicy.nextRepeatMode(from: .track, canRepeatContext: false, canRepeatTrack: true) == .off)
+precondition(AppleMusicPlayerPolicy.nextRepeatMode(from: .off, canRepeatContext: true, canRepeatTrack: false) == .context)
+precondition(AppleMusicPlayerPolicy.nextRepeatMode(from: .context, canRepeatContext: true, canRepeatTrack: false) == .off)
+precondition(AppleMusicPlayerPolicy.nextRepeatMode(from: .off, canRepeatContext: false, canRepeatTrack: false) == .off)
 precondition(AppleMusicPlayerPolicy.formatElapsedTime(ms: 0) == "0:00")
 precondition(AppleMusicPlayerPolicy.formatElapsedTime(ms: 65_900) == "1:05")
 precondition(AppleMusicPlayerPolicy.formatElapsedTime(ms: 3_661_000) == "1:01:01")

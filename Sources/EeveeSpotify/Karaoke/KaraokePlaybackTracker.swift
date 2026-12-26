@@ -41,8 +41,15 @@ struct KaraokePlaybackSnapshot: Equatable {
     var canSkipNext: Bool
     var canSkipPrevious: Bool
     var canToggleShuffle: Bool
-    var canToggleRepeat: Bool
+    var canToggleRepeatContext: Bool
+    var canToggleRepeatTrack: Bool
+    var canSetModes: Bool
+    var hasSmartShuffleMode: Bool
     var upcomingTracks: [KaraokeUpcomingTrackSnapshot]
+
+    var canToggleRepeat: Bool {
+        canToggleRepeatContext || canToggleRepeatTrack
+    }
 
     var isEffectivelyPlaying: Bool {
         isPlaying && !isPaused && !isBuffering && playbackSpeed > 0.001
@@ -79,7 +86,10 @@ final class KaraokePlaybackTracker {
     private var lastCanSkipNext: Bool = true
     private var lastCanSkipPrevious: Bool = true
     private var lastCanToggleShuffle: Bool = true
-    private var lastCanToggleRepeat: Bool = true
+    private var lastCanToggleRepeatContext: Bool = true
+    private var lastCanToggleRepeatTrack: Bool = true
+    private var lastCanSetModes: Bool = true
+    private var lastHasSmartShuffleMode: Bool = false
     private var lastUpcomingTracks: [KaraokeUpcomingTrackSnapshot] = []
     private var lastUpcomingTrackObjects: [AnyObject] = []
     private var hasReceivedFullQueue: Bool = false
@@ -103,6 +113,8 @@ final class KaraokePlaybackTracker {
     private var lastLatencyRampStamp: TimeInterval = 0
 
     private weak var esperantoPlayerRef: AnyObject?
+    private weak var commandEsperantoPlayerRef: AnyObject?
+    private var commandEsperantoPlayerPriority: Int = 0
     private let dumpLock = NSLock()
     private var didDumpStateShape = false
 
@@ -135,6 +147,53 @@ final class KaraokePlaybackTracker {
 
     func activeEsperantoPlayer() -> AnyObject? {
         queue.sync { esperantoPlayerRef }
+    }
+
+    func registerCommandEsperantoPlayer(_ player: AnyObject, featureIdentifier: String) {
+        let lower = featureIdentifier.lowercased()
+        let priority: Int
+        if lower.contains("now-playing") || lower.contains("nowplaying") || lower.contains("player") {
+            priority = 3
+        } else if lower.contains("queue") || lower.contains("playlist") || lower.contains("album") || lower.contains("collection") {
+            priority = 2
+        } else if !lower.isEmpty {
+            priority = 1
+        } else {
+            priority = 0
+        }
+        queue.async {
+            if self.commandEsperantoPlayerRef == nil || priority >= self.commandEsperantoPlayerPriority {
+                self.commandEsperantoPlayerRef = player
+                self.commandEsperantoPlayerPriority = priority
+            }
+        }
+    }
+
+    func commandEsperantoPlayer() -> AnyObject? {
+        queue.sync { commandEsperantoPlayerRef ?? esperantoPlayerRef }
+    }
+
+    /// Re-synchronizes local snapshot from Spotify's live player state (used when rolling back
+    /// an optimistic toggle whose Esperanto command was rejected by Spotify Core).
+    func refreshStateFromPlayer() {
+        let player = activeEsperantoPlayer() ?? commandEsperantoPlayer()
+        guard let player else {
+            DispatchQueue.main.async {
+                NotificationCenter.default.post(name: .eeveeKaraokePlaybackStateChanged, object: nil)
+            }
+            return
+        }
+        autoreleasepool {
+            let stateSel = NSSelectorFromString("state")
+            if player.responds(to: stateSel),
+               let stateObj = player.perform(stateSel)?.takeUnretainedValue() {
+                processStateChange(state: stateObj)
+            } else {
+                DispatchQueue.main.async {
+                    NotificationCenter.default.post(name: .eeveeKaraokePlaybackStateChanged, object: nil)
+                }
+            }
+        }
     }
 
     func upcomingTrackObject(at index: Int, expectedURI: String? = nil) -> AnyObject? {
@@ -250,6 +309,14 @@ final class KaraokePlaybackTracker {
         let rawShuffling = safeBool(on: optionsObj, key: "shufflingContext")
         let rawRepeatingContext = safeBool(on: optionsObj, key: "repeatingContext")
         let rawRepeatingTrack = safeBool(on: optionsObj, key: "repeatingTrack")
+        let rawHasSmartShuffle: Bool = {
+            guard let optionsObj, optionsObj.responds(to: NSSelectorFromString("modes")),
+                  let modes = optionsObj.value(forKey: "modes") as? [String: Any],
+                  let enhancement = modes["context_enhancement"] as? String else {
+                return false
+            }
+            return enhancement.uppercased() == "RECOMMENDATION"
+        }()
 
         let restrictionsObj = safeValue("restrictions") as AnyObject?
         let disallowSeeking = safeBool(on: restrictionsObj, key: "disallowSeeking") ?? false
@@ -258,6 +325,7 @@ final class KaraokePlaybackTracker {
         let disallowShuffle = safeBool(on: restrictionsObj, key: "disallowTogglingShuffle") ?? false
         let disallowRepCtx = safeBool(on: restrictionsObj, key: "disallowTogglingRepeatContext") ?? false
         let disallowRepTrk = safeBool(on: restrictionsObj, key: "disallowTogglingRepeatTrack") ?? false
+        let disallowModes = safeBool(on: restrictionsObj, key: "disallowSettingModes") ?? false
 
         let upcomingExtracted = extractUpcomingTracks(from: safeValue("future"))
 
@@ -273,6 +341,10 @@ final class KaraokePlaybackTracker {
             let previousDuration = self.lastDurationMs
             let previousShuffling = self.lastIsShuffling
             let previousRepeatMode = self.lastRepeatMode
+            let previousCanShuffle = self.lastCanToggleShuffle
+            let previousCanRepCtx = self.lastCanToggleRepeatContext
+            let previousCanRepTrk = self.lastCanToggleRepeatTrack
+            let previousSmartShuffle = self.lastHasSmartShuffleMode
             let previousArtworkURL = self.lastArtworkURL
             let previousSaveTrackURI = self.lastSaveTrackURI
             let previousUpcoming = self.lastUpcomingTracks
@@ -304,7 +376,10 @@ final class KaraokePlaybackTracker {
             self.lastCanSkipNext = !disallowSkipNext
             self.lastCanSkipPrevious = !disallowSkipPrev
             self.lastCanToggleShuffle = !disallowShuffle
-            self.lastCanToggleRepeat = !(disallowRepCtx && disallowRepTrk)
+            self.lastCanToggleRepeatContext = !disallowRepCtx
+            self.lastCanToggleRepeatTrack = !disallowRepTrk
+            self.lastCanSetModes = !disallowModes
+            self.lastHasSmartShuffleMode = rawHasSmartShuffle
             // Keep the full SPTPlayerQueue list intact once received; only use state.future (2-track cap)
             // as an initial fallback before the first full queue update arrives.
             if let upcomingExtracted, !self.hasReceivedFullQueue {
@@ -431,6 +506,10 @@ final class KaraokePlaybackTracker {
                 || self.lastDurationMs != previousDuration
                 || self.lastIsShuffling != previousShuffling
                 || self.lastRepeatMode != previousRepeatMode
+                || self.lastCanToggleShuffle != previousCanShuffle
+                || self.lastCanToggleRepeatContext != previousCanRepCtx
+                || self.lastCanToggleRepeatTrack != previousCanRepTrk
+                || self.lastHasSmartShuffleMode != previousSmartShuffle
                 || self.lastArtworkURL != previousArtworkURL
                 || self.lastSaveTrackURI != previousSaveTrackURI
                 || self.lastUpcomingTracks != previousUpcoming
@@ -581,7 +660,10 @@ final class KaraokePlaybackTracker {
                 canSkipNext: lastCanSkipNext,
                 canSkipPrevious: lastCanSkipPrevious,
                 canToggleShuffle: lastCanToggleShuffle,
-                canToggleRepeat: lastCanToggleRepeat,
+                canToggleRepeatContext: lastCanToggleRepeatContext,
+                canToggleRepeatTrack: lastCanToggleRepeatTrack,
+                canSetModes: lastCanSetModes,
+                hasSmartShuffleMode: lastHasSmartShuffleMode,
                 upcomingTracks: lastUpcomingTracks
             )
         }

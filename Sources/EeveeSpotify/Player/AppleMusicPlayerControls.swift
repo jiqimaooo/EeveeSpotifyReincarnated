@@ -327,6 +327,10 @@ final class AppleMusicIconPillButton: UIView {
     private let feedback = UIImpactFeedbackGenerator(style: .light)
     private let shape: Shape
     private var isPressed = false
+    private let warningFeedback = UINotificationFeedbackGenerator()
+
+    /// Expands the interactive touch target around compact pill glyphs to meet Apple HIG (48x48pt).
+    var minimumHitTargetSize = CGSize(width: 48, height: 48)
 
     var restingFillColor: UIColor = .clear {
         didSet { updateVisualState(animated: false) }
@@ -388,10 +392,33 @@ final class AppleMusicIconPillButton: UIView {
         button.frame = bounds
     }
 
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        let extraX = max(0, (minimumHitTargetSize.width - bounds.width) * 0.5)
+        let extraY = max(0, (minimumHitTargetSize.height - bounds.height) * 0.5)
+        return bounds.insetBy(dx: -extraX, dy: -extraY).contains(point)
+    }
+
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        guard !isHidden, alpha > 0.01, isUserInteractionEnabled else { return nil }
+        if self.point(inside: point, with: event) {
+            return button
+        }
+        return nil
+    }
+
     func setSymbol(_ name: String, pointSize: CGFloat, weight: UIImage.SymbolWeight = .semibold) {
         let cfg = UIImage.SymbolConfiguration(pointSize: pointSize, weight: weight)
         let img = UIImage(systemName: name, withConfiguration: cfg)?.withRenderingMode(.alwaysTemplate)
         button.setImage(img, for: .normal)
+    }
+
+    func shakeRejected() {
+        warningFeedback.notificationOccurred(.warning)
+        let anim = CAKeyframeAnimation(keyPath: "transform.translation.x")
+        anim.values = [0, -5, 5, -3.5, 3.5, -1.5, 0]
+        anim.duration = 0.34
+        anim.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        layer.add(anim, forKey: "eeveeShakeRejected")
     }
 
     func pulse() {

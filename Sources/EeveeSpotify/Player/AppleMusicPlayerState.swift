@@ -29,10 +29,27 @@ enum AppleMusicPlayerPolicy {
     }
 
     static func nextRepeatMode(from current: KaraokeRepeatMode) -> KaraokeRepeatMode {
+        nextRepeatMode(from: current, canRepeatContext: true, canRepeatTrack: true)
+    }
+
+    /// Restriction-aware repeat cycle matching Spotify's native repeat button state machine:
+    /// skips disallowed modes so single-track or restricted contexts reach `.track` cleanly
+    /// instead of getting stuck bouncing off a rejected `.context` command.
+    static func nextRepeatMode(
+        from current: KaraokeRepeatMode,
+        canRepeatContext: Bool,
+        canRepeatTrack: Bool
+    ) -> KaraokeRepeatMode {
         switch current {
-        case .off: return .context
-        case .context: return .track
-        case .track: return .off
+        case .off:
+            if canRepeatContext { return .context }
+            if canRepeatTrack { return .track }
+            return .off
+        case .context:
+            if canRepeatTrack { return .track }
+            return .off
+        case .track:
+            return .off
         }
     }
 

@@ -156,8 +156,8 @@ final class AppleMusicQueueView: UIView, UITableViewDataSource, UITableViewDeleg
         sectionTitleLabel.text = tracks.isEmpty ? baseTitle : "\(baseTitle) \u{00B7} \(tracks.count)"
 
         shuffleButton.isSelectedState = snapshot.isShuffling
-        shuffleButton.alpha = snapshot.canToggleShuffle ? 1.0 : 0.35
-        shuffleButton.isUserInteractionEnabled = snapshot.canToggleShuffle
+        shuffleButton.alpha = snapshot.canToggleShuffle ? 1.0 : 0.42
+        shuffleButton.isUserInteractionEnabled = true
 
         switch snapshot.repeatMode {
         case .off:
@@ -170,8 +170,8 @@ final class AppleMusicQueueView: UIView, UITableViewDataSource, UITableViewDeleg
             repeatButton.setSymbol("repeat.1", pointSize: 14.5, weight: .semibold)
             repeatButton.isSelectedState = true
         }
-        repeatButton.alpha = snapshot.canToggleRepeat ? 1.0 : 0.35
-        repeatButton.isUserInteractionEnabled = snapshot.canToggleRepeat
+        repeatButton.alpha = snapshot.canToggleRepeat ? 1.0 : 0.42
+        repeatButton.isUserInteractionEnabled = true
 
         emptyLabel.isHidden = !tracks.isEmpty
         if changed {
@@ -182,6 +182,14 @@ final class AppleMusicQueueView: UIView, UITableViewDataSource, UITableViewDeleg
     func scrollToTop(animated: Bool) {
         guard !tracks.isEmpty else { return }
         tableView.setContentOffset(CGPoint(x: 0, y: -tableView.contentInset.top), animated: animated)
+    }
+
+    func shakeShuffleRejected() {
+        shuffleButton.shakeRejected()
+    }
+
+    func shakeRepeatRejected() {
+        repeatButton.shakeRejected()
     }
 
     // MARK: - UITableViewDataSource / Delegate

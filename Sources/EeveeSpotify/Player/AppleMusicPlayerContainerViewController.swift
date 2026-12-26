@@ -55,6 +55,11 @@ final class AppleMusicPlayerContainerViewController: UIViewController {
     private var embeddedLyricsVC: AppleMusicLyricsViewController?
     private let queueView = AppleMusicQueueView()
 
+    // MARK: - Transient Mode Feedback Toast
+    private let modeToastContainer = UIView()
+    private let modeToastLabel = UILabel()
+    private var modeToastHideWorkItem: DispatchWorkItem?
+
     // MARK: - State
     private var mode: AppleMusicPlayerMode
     private var currentSnapshot = KaraokePlaybackTracker.shared.snapshot()
@@ -91,6 +96,7 @@ final class AppleMusicPlayerContainerViewController: UIViewController {
 
     deinit {
         cancelLyricsChromeAutoHide()
+        modeToastHideWorkItem?.cancel()
         stopDisplayLink()
         for observer in observers {
             NotificationCenter.default.removeObserver(observer)
@@ -596,10 +602,10 @@ final class AppleMusicPlayerContainerViewController: UIViewController {
         controlsLayer.addSubview(remainingLabel)
 
         // Transport Controls Row
-        shuffleButton.setSymbol("shuffle", pointSize: 15.5, weight: .semibold)
-        shuffleButton.inactiveTintColor = UIColor.white.withAlphaComponent(0.40)
-        shuffleButton.activeTintColor = .white
-        shuffleButton.activeFillColor = UIColor.white.withAlphaComponent(0.20)
+        shuffleButton.setSymbol("shuffle", pointSize: 16.5, weight: .semibold)
+        shuffleButton.inactiveTintColor = UIColor.white.withAlphaComponent(0.62)
+        shuffleButton.activeTintColor = UIColor(white: 0.10, alpha: 1.0)
+        shuffleButton.activeFillColor = UIColor.white.withAlphaComponent(0.86)
         controlsLayer.addSubview(shuffleButton)
 
         prevButton.setSymbol("backward.fill", pointSize: 31, weight: .bold)
@@ -611,10 +617,10 @@ final class AppleMusicPlayerContainerViewController: UIViewController {
         nextButton.setSymbol("forward.fill", pointSize: 31, weight: .bold)
         controlsLayer.addSubview(nextButton)
 
-        repeatButton.setSymbol("repeat", pointSize: 15.5, weight: .semibold)
-        repeatButton.inactiveTintColor = UIColor.white.withAlphaComponent(0.40)
-        repeatButton.activeTintColor = .white
-        repeatButton.activeFillColor = UIColor.white.withAlphaComponent(0.20)
+        repeatButton.setSymbol("repeat", pointSize: 16.5, weight: .semibold)
+        repeatButton.inactiveTintColor = UIColor.white.withAlphaComponent(0.62)
+        repeatButton.activeTintColor = UIColor(white: 0.10, alpha: 1.0)
+        repeatButton.activeFillColor = UIColor.white.withAlphaComponent(0.86)
         controlsLayer.addSubview(repeatButton)
 
         // Volume Bar
@@ -649,6 +655,22 @@ final class AppleMusicPlayerContainerViewController: UIViewController {
         hiddenRoutePicker.alpha = 0.01
         hiddenRoutePicker.prioritizesVideoDevices = false
         cardShellView.addSubview(hiddenRoutePicker)
+
+        modeToastContainer.backgroundColor = UIColor(white: 0.10, alpha: 0.82)
+        modeToastContainer.layer.cornerCurve = .continuous
+        modeToastContainer.layer.cornerRadius = 15
+        modeToastContainer.layer.borderColor = UIColor.white.withAlphaComponent(0.14).cgColor
+        modeToastContainer.layer.borderWidth = 0.5
+        modeToastContainer.isUserInteractionEnabled = false
+        modeToastContainer.alpha = 0
+        modeToastContainer.isHidden = true
+        cardShellView.addSubview(modeToastContainer)
+
+        modeToastLabel.font = .systemFont(ofSize: 13, weight: .semibold)
+        modeToastLabel.textColor = .white
+        modeToastLabel.textAlignment = .center
+        modeToastLabel.numberOfLines = 1
+        modeToastContainer.addSubview(modeToastLabel)
     }
 
     // MARK: - Layout Calculation
@@ -758,15 +780,15 @@ final class AppleMusicPlayerContainerViewController: UIViewController {
             let transportCenterY = (elapsedLabel.frame.maxY + volumeY) * 0.5
             let playW: CGFloat = 74
             let skipW: CGFloat = 58
-            let sideBtnW: CGFloat = 36
-            let sideBtnH: CGFloat = 32
+            let sideBtnW: CGFloat = 40
+            let sideBtnH: CGFloat = 34
             let skipOffset = min(96, contentW * 0.28)
 
             playPauseButton.frame = CGRect(x: bounds.midX - playW * 0.5, y: transportCenterY - playW * 0.5, width: playW, height: playW)
             prevButton.frame = CGRect(x: bounds.midX - skipOffset - skipW * 0.5, y: transportCenterY - skipW * 0.5, width: skipW, height: skipW)
             nextButton.frame = CGRect(x: bounds.midX + skipOffset - skipW * 0.5, y: transportCenterY - skipW * 0.5, width: skipW, height: skipW)
-            shuffleButton.frame = CGRect(x: horizontalPad, y: transportCenterY - sideBtnH * 0.5, width: sideBtnW, height: sideBtnH)
-            repeatButton.frame = CGRect(x: bounds.width - horizontalPad - sideBtnW, y: transportCenterY - sideBtnH * 0.5, width: sideBtnW, height: sideBtnH)
+            shuffleButton.frame = CGRect(x: horizontalPad - 2, y: transportCenterY - sideBtnH * 0.5, width: sideBtnW, height: sideBtnH)
+            repeatButton.frame = CGRect(x: bounds.width - horizontalPad - sideBtnW + 2, y: transportCenterY - sideBtnH * 0.5, width: sideBtnW, height: sideBtnH)
 
             volumeBar.frame = CGRect(x: horizontalPad, y: volumeY, width: contentW, height: volumeH)
         } else {
@@ -797,6 +819,7 @@ final class AppleMusicPlayerContainerViewController: UIViewController {
                 applyLyricsChromeOffsets(visible: false)
             }
         }
+        layoutModeToast()
     }
 
     private func layoutTitleAndExplicitBadge(originX: CGFloat, originY: CGFloat, maxWidth: CGFloat, rowHeight: CGFloat) {
@@ -949,11 +972,11 @@ final class AppleMusicPlayerContainerViewController: UIViewController {
             KaraokePlaybackController.shared.skipToUpcomingTrack(at: index, expectedURI: uri)
             self?.queueView.scrollToTop(animated: true)
         }
-        queueView.onToggleShuffle = {
-            KaraokePlaybackController.shared.toggleShuffle()
+        queueView.onToggleShuffle = { [weak self] in
+            self?.performShuffleToggle(fromQueue: true)
         }
-        queueView.onCycleRepeat = {
-            KaraokePlaybackController.shared.cycleRepeatMode()
+        queueView.onCycleRepeat = { [weak self] in
+            self?.performRepeatCycle(fromQueue: true)
         }
         queueView.onOpenNativeQueue = { [weak self] in
             self?.dismissAndOpenURI("spotify:now-playing:queue")
@@ -1136,7 +1159,7 @@ final class AppleMusicPlayerContainerViewController: UIViewController {
 
     @objc private func handleShuffleTap() {
         tapFeedback.impactOccurred(intensity: 0.5)
-        KaraokePlaybackController.shared.toggleShuffle()
+        performShuffleToggle(fromQueue: false)
     }
 
     @objc private func handlePrevTap() {
@@ -1153,7 +1176,109 @@ final class AppleMusicPlayerContainerViewController: UIViewController {
 
     @objc private func handleRepeatTap() {
         tapFeedback.impactOccurred(intensity: 0.5)
-        KaraokePlaybackController.shared.cycleRepeatMode()
+        performRepeatCycle(fromQueue: false)
+    }
+
+    private func localizedToast(_ key: String, fallback: String) -> String {
+        let value = key.localized
+        return value == key ? fallback : value
+    }
+
+    private func performShuffleToggle(fromQueue: Bool) {
+        KaraokePlaybackController.shared.toggleShuffle { [weak self] outcome in
+            guard let self else { return }
+            switch outcome {
+            case .updated(let isOn):
+                let msg = isOn
+                    ? self.localizedToast("player_shuffle_on", fallback: "Shuffle On")
+                    : self.localizedToast("player_shuffle_off", fallback: "Shuffle Off")
+                self.showModeToast(msg)
+            case .restricted, .failed:
+                if fromQueue {
+                    self.queueView.shakeShuffleRejected()
+                } else {
+                    self.shuffleButton.shakeRejected()
+                }
+                self.showModeToast(self.localizedToast("player_shuffle_unavailable", fallback: "Shuffle Unavailable"))
+            }
+        }
+    }
+
+    private func performRepeatCycle(fromQueue: Bool) {
+        KaraokePlaybackController.shared.cycleRepeatMode { [weak self] outcome in
+            guard let self else { return }
+            switch outcome {
+            case .updated(let nextMode):
+                switch nextMode {
+                case .off:
+                    self.showModeToast(self.localizedToast("player_repeat_off", fallback: "Repeat Off"))
+                case .context:
+                    self.showModeToast(self.localizedToast("player_repeat_context", fallback: "Repeat All"))
+                case .track:
+                    self.showModeToast(self.localizedToast("player_repeat_track", fallback: "Repeat One"))
+                }
+            case .restricted, .failed:
+                if fromQueue {
+                    self.queueView.shakeRepeatRejected()
+                } else {
+                    self.repeatButton.shakeRejected()
+                }
+                self.showModeToast(self.localizedToast("player_repeat_unavailable", fallback: "Repeat Unavailable"))
+            }
+        }
+    }
+
+    private func layoutModeToast() {
+        guard !modeToastContainer.isHidden else { return }
+        let bounds = view.bounds
+        let safeTop = view.safeAreaInsets.top
+        let maxW = max(140, bounds.width - 64)
+        let fit = modeToastLabel.sizeThatFits(CGSize(width: maxW - 28, height: 22))
+        let toastW = min(maxW, ceil(fit.width) + 28)
+        let toastH: CGFloat = 30
+        let toastY = safeTop + 26
+        modeToastContainer.bounds = CGRect(x: 0, y: 0, width: toastW, height: toastH)
+        modeToastContainer.center = CGPoint(x: bounds.midX, y: toastY + toastH * 0.5)
+        modeToastLabel.frame = modeToastContainer.bounds.insetBy(dx: 14, dy: 0)
+    }
+
+    private func showModeToast(_ text: String) {
+        guard !text.isEmpty else { return }
+        modeToastHideWorkItem?.cancel()
+        modeToastLabel.text = text
+        modeToastContainer.isHidden = false
+        modeToastContainer.transform = CGAffineTransform(translationX: 0, y: -6).scaledBy(x: 0.96, y: 0.96)
+        layoutModeToast()
+        cardShellView.bringSubviewToFront(modeToastContainer)
+
+        UIView.animate(
+            withDuration: 0.24,
+            delay: 0,
+            usingSpringWithDamping: 0.84,
+            initialSpringVelocity: 0.4,
+            options: [.allowUserInteraction, .beginFromCurrentState]
+        ) {
+            self.modeToastContainer.alpha = 1.0
+            self.modeToastContainer.transform = .identity
+        }
+
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            UIView.animate(
+                withDuration: 0.24,
+                delay: 0,
+                options: [.allowUserInteraction, .curveEaseIn, .beginFromCurrentState]
+            ) {
+                self.modeToastContainer.alpha = 0.0
+                self.modeToastContainer.transform = CGAffineTransform(translationX: 0, y: -4)
+            } completion: { finished in
+                guard finished, self.modeToastContainer.alpha < 0.02 else { return }
+                self.modeToastContainer.isHidden = true
+                self.modeToastContainer.transform = .identity
+            }
+        }
+        modeToastHideWorkItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.35, execute: work)
     }
 
     @objc private func handleLyricsToggleTap() {
@@ -1393,22 +1518,22 @@ final class AppleMusicPlayerContainerViewController: UIViewController {
         }
 
         shuffleButton.isSelectedState = snap.isShuffling
-        shuffleButton.alpha = snap.canToggleShuffle ? 1.0 : 0.35
-        shuffleButton.isUserInteractionEnabled = snap.canToggleShuffle
+        shuffleButton.alpha = snap.canToggleShuffle ? 1.0 : 0.42
+        shuffleButton.isUserInteractionEnabled = true
 
         switch snap.repeatMode {
         case .off:
-            repeatButton.setSymbol("repeat", pointSize: 15.5, weight: .semibold)
+            repeatButton.setSymbol("repeat", pointSize: 16.5, weight: .semibold)
             repeatButton.isSelectedState = false
         case .context:
-            repeatButton.setSymbol("repeat", pointSize: 15.5, weight: .semibold)
+            repeatButton.setSymbol("repeat", pointSize: 16.5, weight: .semibold)
             repeatButton.isSelectedState = true
         case .track:
-            repeatButton.setSymbol("repeat.1", pointSize: 15.5, weight: .semibold)
+            repeatButton.setSymbol("repeat.1", pointSize: 16.5, weight: .semibold)
             repeatButton.isSelectedState = true
         }
-        repeatButton.alpha = snap.canToggleRepeat ? 1.0 : 0.35
-        repeatButton.isUserInteractionEnabled = snap.canToggleRepeat
+        repeatButton.alpha = snap.canToggleRepeat ? 1.0 : 0.42
+        repeatButton.isUserInteractionEnabled = true
 
         scrubber.isEnabled = snap.canSeek && snap.durationMs > 0
         prevButton.alpha = snap.canSkipPrevious ? 1.0 : 0.38
