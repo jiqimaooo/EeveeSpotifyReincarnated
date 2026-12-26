@@ -35,11 +35,9 @@ final class AppleMusicPlayerContainerViewController: UIViewController {
     private let statusPillContainer = UIView()
     private let statusPillLabel = UILabel()
     private let remainingLabel = UILabel()
-    private let shuffleButton = AppleMusicIconPillButton(shape: .roundedSquare(9), restingFillColor: .clear)
     private let prevButton = AppleMusicTransportButton(haloDiameter: 58)
     private let playPauseButton = AppleMusicTransportButton(haloDiameter: 74)
     private let nextButton = AppleMusicTransportButton(haloDiameter: 58)
-    private let repeatButton = AppleMusicIconPillButton(shape: .roundedSquare(9), restingFillColor: .clear)
     private let volumeBar = AppleMusicVolumeBarView()
 
     // MARK: - Persistent Bottom Toolbar (Lyrics / Audio Output / Queue)
@@ -601,13 +599,7 @@ final class AppleMusicPlayerContainerViewController: UIViewController {
         remainingLabel.text = "-0:00"
         controlsLayer.addSubview(remainingLabel)
 
-        // Transport Controls Row
-        shuffleButton.setSymbol("shuffle", pointSize: 16.5, weight: .semibold)
-        shuffleButton.inactiveTintColor = UIColor.white.withAlphaComponent(0.62)
-        shuffleButton.activeTintColor = UIColor(white: 0.10, alpha: 1.0)
-        shuffleButton.activeFillColor = UIColor.white.withAlphaComponent(0.86)
-        controlsLayer.addSubview(shuffleButton)
-
+        // Transport Controls Row (Apple Music 3-button layout; shuffle/repeat live in Playing Next queue)
         prevButton.setSymbol("backward.fill", pointSize: 31, weight: .bold)
         controlsLayer.addSubview(prevButton)
 
@@ -616,12 +608,6 @@ final class AppleMusicPlayerContainerViewController: UIViewController {
 
         nextButton.setSymbol("forward.fill", pointSize: 31, weight: .bold)
         controlsLayer.addSubview(nextButton)
-
-        repeatButton.setSymbol("repeat", pointSize: 16.5, weight: .semibold)
-        repeatButton.inactiveTintColor = UIColor.white.withAlphaComponent(0.62)
-        repeatButton.activeTintColor = UIColor(white: 0.10, alpha: 1.0)
-        repeatButton.activeFillColor = UIColor.white.withAlphaComponent(0.86)
-        controlsLayer.addSubview(repeatButton)
 
         // Volume Bar
         controlsLayer.addSubview(volumeBar)
@@ -780,15 +766,11 @@ final class AppleMusicPlayerContainerViewController: UIViewController {
             let transportCenterY = (elapsedLabel.frame.maxY + volumeY) * 0.5
             let playW: CGFloat = 74
             let skipW: CGFloat = 58
-            let sideBtnW: CGFloat = 40
-            let sideBtnH: CGFloat = 34
-            let skipOffset = min(96, contentW * 0.28)
+            let skipOffset = min(104, contentW * 0.30)
 
             playPauseButton.frame = CGRect(x: bounds.midX - playW * 0.5, y: transportCenterY - playW * 0.5, width: playW, height: playW)
             prevButton.frame = CGRect(x: bounds.midX - skipOffset - skipW * 0.5, y: transportCenterY - skipW * 0.5, width: skipW, height: skipW)
             nextButton.frame = CGRect(x: bounds.midX + skipOffset - skipW * 0.5, y: transportCenterY - skipW * 0.5, width: skipW, height: skipW)
-            shuffleButton.frame = CGRect(x: horizontalPad - 2, y: transportCenterY - sideBtnH * 0.5, width: sideBtnW, height: sideBtnH)
-            repeatButton.frame = CGRect(x: bounds.width - horizontalPad - sideBtnW + 2, y: transportCenterY - sideBtnH * 0.5, width: sideBtnW, height: sideBtnH)
 
             volumeBar.frame = CGRect(x: horizontalPad, y: volumeY, width: contentW, height: volumeH)
         } else {
@@ -955,11 +937,9 @@ final class AppleMusicPlayerContainerViewController: UIViewController {
 
         artistButton.addTarget(self, action: #selector(handleArtistTap), for: .touchUpInside)
         likeButton.button.addTarget(self, action: #selector(handleLikeTap), for: .touchUpInside)
-        shuffleButton.button.addTarget(self, action: #selector(handleShuffleTap), for: .touchUpInside)
         prevButton.addTarget(self, action: #selector(handlePrevTap), for: .touchUpInside)
         playPauseButton.addTarget(self, action: #selector(handlePlayPauseTap), for: .touchUpInside)
         nextButton.addTarget(self, action: #selector(handleNextTap), for: .touchUpInside)
-        repeatButton.button.addTarget(self, action: #selector(handleRepeatTap), for: .touchUpInside)
         lyricsToggleButton.button.addTarget(self, action: #selector(handleLyricsToggleTap), for: .touchUpInside)
         outputButton.button.addTarget(self, action: #selector(handleOutputTap), for: .touchUpInside)
         queueButton.button.addTarget(self, action: #selector(handleQueueTap), for: .touchUpInside)
@@ -973,10 +953,10 @@ final class AppleMusicPlayerContainerViewController: UIViewController {
             self?.queueView.scrollToTop(animated: true)
         }
         queueView.onToggleShuffle = { [weak self] in
-            self?.performShuffleToggle(fromQueue: true)
+            self?.performShuffleToggle()
         }
         queueView.onCycleRepeat = { [weak self] in
-            self?.performRepeatCycle(fromQueue: true)
+            self?.performRepeatCycle()
         }
         queueView.onOpenNativeQueue = { [weak self] in
             self?.dismissAndOpenURI("spotify:now-playing:queue")
@@ -1157,11 +1137,6 @@ final class AppleMusicPlayerContainerViewController: UIViewController {
         }
     }
 
-    @objc private func handleShuffleTap() {
-        tapFeedback.impactOccurred(intensity: 0.5)
-        performShuffleToggle(fromQueue: false)
-    }
-
     @objc private func handlePrevTap() {
         KaraokePlaybackController.shared.skipToPrevious()
     }
@@ -1174,17 +1149,12 @@ final class AppleMusicPlayerContainerViewController: UIViewController {
         KaraokePlaybackController.shared.skipToNext()
     }
 
-    @objc private func handleRepeatTap() {
-        tapFeedback.impactOccurred(intensity: 0.5)
-        performRepeatCycle(fromQueue: false)
-    }
-
     private func localizedToast(_ key: String, fallback: String) -> String {
         let value = key.localized
         return value == key ? fallback : value
     }
 
-    private func performShuffleToggle(fromQueue: Bool) {
+    private func performShuffleToggle() {
         KaraokePlaybackController.shared.toggleShuffle { [weak self] outcome in
             guard let self else { return }
             switch outcome {
@@ -1194,17 +1164,13 @@ final class AppleMusicPlayerContainerViewController: UIViewController {
                     : self.localizedToast("player_shuffle_off", fallback: "Shuffle Off")
                 self.showModeToast(msg)
             case .restricted, .failed:
-                if fromQueue {
-                    self.queueView.shakeShuffleRejected()
-                } else {
-                    self.shuffleButton.shakeRejected()
-                }
+                self.queueView.shakeShuffleRejected()
                 self.showModeToast(self.localizedToast("player_shuffle_unavailable", fallback: "Shuffle Unavailable"))
             }
         }
     }
 
-    private func performRepeatCycle(fromQueue: Bool) {
+    private func performRepeatCycle() {
         KaraokePlaybackController.shared.cycleRepeatMode { [weak self] outcome in
             guard let self else { return }
             switch outcome {
@@ -1218,11 +1184,7 @@ final class AppleMusicPlayerContainerViewController: UIViewController {
                     self.showModeToast(self.localizedToast("player_repeat_track", fallback: "Repeat One"))
                 }
             case .restricted, .failed:
-                if fromQueue {
-                    self.queueView.shakeRepeatRejected()
-                } else {
-                    self.repeatButton.shakeRejected()
-                }
+                self.queueView.shakeRepeatRejected()
                 self.showModeToast(self.localizedToast("player_repeat_unavailable", fallback: "Repeat Unavailable"))
             }
         }
@@ -1516,24 +1478,6 @@ final class AppleMusicPlayerContainerViewController: UIViewController {
                 applyModeVisuals(for: .nowPlaying)
             }
         }
-
-        shuffleButton.isSelectedState = snap.isShuffling
-        shuffleButton.alpha = snap.canToggleShuffle ? 1.0 : 0.42
-        shuffleButton.isUserInteractionEnabled = true
-
-        switch snap.repeatMode {
-        case .off:
-            repeatButton.setSymbol("repeat", pointSize: 16.5, weight: .semibold)
-            repeatButton.isSelectedState = false
-        case .context:
-            repeatButton.setSymbol("repeat", pointSize: 16.5, weight: .semibold)
-            repeatButton.isSelectedState = true
-        case .track:
-            repeatButton.setSymbol("repeat.1", pointSize: 16.5, weight: .semibold)
-            repeatButton.isSelectedState = true
-        }
-        repeatButton.alpha = snap.canToggleRepeat ? 1.0 : 0.42
-        repeatButton.isUserInteractionEnabled = true
 
         scrubber.isEnabled = snap.canSeek && snap.durationMs > 0
         prevButton.alpha = snap.canSkipPrevious ? 1.0 : 0.38
